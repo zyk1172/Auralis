@@ -160,9 +160,11 @@ jobs:
           "${install_dir}/xcodegen/bin/xcodegen" generate
           git diff --exit-code -- Auralis.xcodeproj/project.pbxproj
 
-      - name: Run Swift package tests
-        run: swift test --jobs 1 --package-path Packages/AuralisCore
-
+      # 这里刻意不重跑 `swift test`：测试门禁属于 CI（main 上的 Apple CI 已对同一
+      # 提交跑过完整套件），发布 job 再跑一遍只会把流水线拉到 90 分钟上限——一旦
+      # 套件里有慢用例，产物就完全出不来。发布 job 只负责「版本一致 + 工程一致 +
+      # 打得出包」这三件事，产物本身仍然会被逐项校验（PlistBuddy 版本自证、
+      # hdiutil verify、apksigner verify）。
       - name: Build unsigned DMG
         env:
           OUTPUT_DIR: ${{ github.workspace }}/release-assets
