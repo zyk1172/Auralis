@@ -9,16 +9,16 @@
             "value" : "Auralis AI Recommendation Index"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auralis AI 推薦索引"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auralis AI 推荐索引"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auralis AI 推薦索引"
           }
         }
       }
@@ -31,16 +31,16 @@
             "value" : "Auralis Legacy AI Recommendation Index"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auralis 舊版 AI 推薦索引"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auralis 旧版 AI 推荐索引"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auralis 舊版 AI 推薦索引"
           }
         }
       }
@@ -137,6 +137,18 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Auralis 需要連接您選擇的私人音樂伺服器，以同步資料庫和播放音樂。"
+          }
+        }
+      }
+    },
+    "NSSiriUsageDescription" : {
+      "comment" : "Privacy - Siri Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Auralis 需要 Siri 权限，才能通过「用 Auralis 播放音乐」这类语音指令播放你的音乐。"
           }
         }
       }
