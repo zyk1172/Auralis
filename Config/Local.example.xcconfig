@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Template for local, machine-specific build settings.
+//
+//   1. cp Config/Local.example.xcconfig Config/Local.xcconfig
+//   2. Fill in DEVELOPMENT_TEAM with your own Apple Developer Team ID
+//   3. Never commit Config/Local.xcconfig (it is git-ignored)
+//
+// Why not let Xcode store the team in Auralis.xcodeproj: CI regenerates the
+// project with XcodeGen and fails when the committed pbxproj drifts from
+// project.yml, so signing settings written by Xcode break the build.
+
+// Apple Developer Team ID, e.g. ABCDE12345. Keep empty for CI or simulator work.
+DEVELOPMENT_TEAM =

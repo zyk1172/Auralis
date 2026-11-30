@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Shared base configuration for every target and configuration.
+//
+// Machine-specific values (Apple Developer team, signing identity) belong in the
+// git-ignored Config/Local.xcconfig. The `#include?` keeps the project buildable
+// when that file is absent, e.g. on CI runners.
+#include? "Local.xcconfig"
