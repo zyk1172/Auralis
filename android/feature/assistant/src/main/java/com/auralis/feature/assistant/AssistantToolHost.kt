@@ -2,28 +2,44 @@
 package com.auralis.feature.assistant
 
 import androidx.annotation.StringRes
+import com.auralis.core.ai.AgentOperationContext
+import com.auralis.core.ai.AgentOperationReceipt
 import com.auralis.core.ai.AgentToolDescriptor
 import com.auralis.core.ai.AgentToolRegistry
 import com.auralis.core.ai.AiPrivacyCategory
 import com.auralis.core.ai.SideEffectAuthorizationContext
 import com.auralis.core.ai.ToolConfirmationPolicy
+import com.auralis.core.ai.ToolExecutionFailure
+import com.auralis.core.ai.ToolExecutionProfile
 import com.auralis.core.ai.ToolSideEffect
+import com.auralis.core.data.connector.PlaylistRemoteOperationException
 import com.auralis.core.data.graph.AuralisGraph
 import com.auralis.core.domain.Album
 import com.auralis.core.domain.Artist
 import com.auralis.core.domain.FavoriteKind
 import com.auralis.core.domain.GlobalId
 import com.auralis.core.domain.Playlist
+import com.auralis.core.domain.PlaybackState
 import com.auralis.core.domain.QueueEntry
 import com.auralis.core.domain.QueueEntryId
 import com.auralis.core.domain.ServerId
 import com.auralis.core.domain.Track
+import com.auralis.core.opensubsonic.OpenSubsonicClient
+import com.auralis.core.opensubsonic.OpenSubsonicError
+import com.auralis.core.opensubsonic.OpenSubsonicException
 import com.auralis.core.domain.RecommendationIndexTaxonomy
 import com.auralis.core.domain.TagRecommendationRanker
 import com.auralis.core.playback.LocalPlaybackHost
 import com.auralis.core.playback.PlaybackController
+import com.auralis.core.playback.PlaybackNavigationResult
 import com.auralis.core.playback.awaitPlaybackController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +53,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import kotlin.math.abs
 
 /**
  * AuralisAgentBridge 的 Android 等价物：把**真实可执行**的 canonical 工具登记进注册表。
@@ -71,8 +88,134 @@ class AssistantToolHost(
     // 超时抛异常由工具失败路径如实上报模型，不静默丢弃意图）
     // ------------------------------------------------------------------
 
-    private suspend fun requireEngine(): PlaybackController =
-        awaitPlaybackController(startService = { graph.startPlaybackService() })
+    private suspend fun requireEngine(): PlaybackController = try {
+        awaitPlaybackController(startService = { graph.startPlaybackService() }, timeoutMs = 30_000)
+    } catch (timeout: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw ToolExecutionFailure("playback", "播放器未能启动，本次操作未执行。")
+    }
+
+    private suspend fun AgentOperationContext.playTracks(
+        tracks: List<Track>,
+        start: Int = 0,
+        verifyQueue: Boolean = false,
+        summary: String,
+    ): AgentOperationReceipt = withContext(Dispatchers.Main.immediate) {
+        val controller = requireEngine()
+        val entries = tracks.map { QueueEntry.of(it) }
+        submitted("播放操作已提交，正在核验目标曲目和播放状态。")
+        controller.playQueue(entries, start)
+        if (verifyQueue && controller.logicalQueueSnapshot().map { it.id } != entries.map { it.id }) {
+            return@withContext AgentOperationReceipt.unknown("实际队列与预期不一致，请先查看当前队列。")
+        }
+        val receipt = awaitPlayback(controller, entries[start], summary)
+        if (verifyQueue && !receipt.confirmed) {
+            receipt.copy(summary = "已替换队列（${entries.size} 首）。${receipt.summary}", blocksRepeat = true)
+        } else receipt
+    }
+
+    private suspend fun awaitPlayback(
+        controller: PlaybackController,
+        target: QueueEntry,
+        summary: String,
+        expectedState: PlaybackState? = PlaybackState.Playing,
+        positionMs: Long? = null,
+    ): AgentOperationReceipt {
+        val snapshot = withTimeoutOrNull(if (positionMs != null || expectedState == PlaybackState.Paused) 30_000 else 60_000) {
+            controller.playback.first { state ->
+                val sameEntry = state.entry?.id == target.id
+                val loaded = state.activeMediaEntryId == target.id
+                val changedItem = state.activeMediaEntryId != null && !loaded && !sameEntry
+                changedItem || (sameEntry && (state.state is PlaybackState.Failed ||
+                    (loaded && (expectedState == null || state.state == expectedState) &&
+                        (positionMs == null || abs(state.positionMs - positionMs) <= 1_000))))
+            }
+        }
+        return when {
+            snapshot == null -> AgentOperationReceipt.unknown("尚未收到目标曲目和播放状态或位置相符的回执。")
+            snapshot.entry?.id != target.id -> AgentOperationReceipt.unknown("播放请求已被后续操作取代。")
+            snapshot.state is PlaybackState.Failed -> AgentOperationReceipt.failed("播放器报告了该曲目的播放错误。")
+            else -> AgentOperationReceipt.confirmed(summary)
+        }
+    }
+
+    private suspend fun AgentOperationContext.navigate(forward: Boolean): AgentOperationReceipt = withContext(Dispatchers.Main.immediate) {
+        val controller = requireEngine()
+        val direction = if (forward) "下一首" else "上一首"
+        submitted("切歌操作已提交，正在核验播放器状态。")
+        when (val result = if (forward) controller.navigateForward() else controller.navigateBackward()) {
+            is PlaybackNavigationResult.Selected -> awaitPlayback(controller, result.entry, "已切到$direction")
+            is PlaybackNavigationResult.Restarted -> awaitPlayback(controller, result.entry, "已回到当前曲目的开头", null, 0)
+            PlaybackNavigationResult.NoTarget -> AgentOperationReceipt.failed("当前没有可切换的$direction。")
+            PlaybackNavigationResult.Failed -> AgentOperationReceipt.failed("播放器未能加载$direction。")
+            PlaybackNavigationResult.Superseded -> AgentOperationReceipt.unknown("切歌请求已被后续操作取代。")
+        }
+    }
+
+    private suspend fun AgentOperationContext.queueMutation(
+        change: (PlaybackController, MutableList<QueueEntry>) -> String,
+    ): AgentOperationReceipt = withContext(Dispatchers.Main.immediate) {
+        val controller = requireEngine()
+        val expected = controller.logicalQueueSnapshot().toMutableList()
+        val summary = change(controller, expected)
+        val applied = controller.logicalQueueSnapshot().map { it.id } == expected.map { it.id }
+        submitted("队列操作已提交。")
+        if (applied) AgentOperationReceipt.confirmed(summary)
+        else AgentOperationReceipt.unknown("实际队列与预期不一致，请先查看当前队列。")
+    }
+
+    private fun requirePlaylistClient(serverId: ServerId): OpenSubsonicClient =
+        graph.registry.client(serverId) ?: throw IllegalArgumentException("目标服务器当前未连接，歌单操作未提交")
+
+    private suspend fun editablePlaylist(id: GlobalId): Playlist =
+        graph.catalogRepository.playlist(id)?.takeUnless { it.isReadOnly }
+            ?: throw IllegalArgumentException("找不到可编辑的歌单")
+
+    private suspend fun readPlaylist(client: OpenSubsonicClient, id: GlobalId): Playlist? =
+        client.playlist(id.remoteId)?.takeIf { it.globalId == id }
+
+    private fun PlaylistRemoteOperationException.isRejection(): Boolean =
+        !duringReadBack && when ((cause as? OpenSubsonicException)?.kind) {
+            OpenSubsonicError.AuthenticationFailed, OpenSubsonicError.AuthorizationFailed,
+            OpenSubsonicError.NotFound, is OpenSubsonicError.InvalidConfiguration -> true
+            else -> false
+        }
+
+    private suspend fun AgentOperationContext.createVerifiedPlaylist(
+        name: String,
+        serverId: ServerId,
+        tracks: List<String> = emptyList(),
+        payload: ((Playlist) -> String)? = null,
+    ): AgentOperationReceipt {
+        require(name.isNotBlank()) { "歌单名称不能为空" }
+        val client = requirePlaylistClient(serverId)
+        submitted("创建歌单的操作已提交，正在核验服务器结果。")
+        val created = try {
+            graph.playlistActions.createPlaylist(name, serverId, tracks)
+        } catch (error: PlaylistRemoteOperationException) {
+            if (error.isRejection()) return AgentOperationReceipt.failed("服务器拒绝创建歌单。")
+            null
+        } ?: return AgentOperationReceipt.unknown("未取得可核验的新歌单，请先查询服务器歌单。")
+        val actual = readPlaylist(client, created.globalId)
+        return if (actual?.name == name && actual.trackIds.map { it.value } == tracks) {
+            AgentOperationReceipt.confirmed("已创建歌单「${actual.name}」（${tracks.size} 首）", payload?.invoke(actual))
+        } else AgentOperationReceipt.unknown("服务器回读未确认新歌单的名称或曲目，请先查询核验。")
+    }
+
+    private suspend fun AgentOperationContext.mutatePlaylist(
+        write: suspend () -> Unit,
+        verify: suspend () -> Boolean,
+        summary: String,
+    ): AgentOperationReceipt {
+        submitted("歌单操作已提交，正在核验服务器结果。")
+        try {
+            write()
+        } catch (error: PlaylistRemoteOperationException) {
+            if (error.isRejection()) return AgentOperationReceipt.failed("服务器拒绝了本次歌单操作。")
+        }
+        return if (verify()) AgentOperationReceipt.confirmed(summary)
+        else AgentOperationReceipt.unknown("服务器回读未确认歌单达到预期状态，请先查询核验。")
+    }
 
     // ------------------------------------------------------------------
     // 参数解析（对齐 Swift 形状：globalID {serverID, remoteID} 等）
@@ -491,7 +634,7 @@ class AssistantToolHost(
 
         // ---- R4：「由此继续播放」链路（对齐 Swift AgentToolkit 同名工具）----
 
-        ro("library_get_similar_songs", "以指定歌曲为种子，从服务器查找相似歌曲（OpenSubsonic getSimilarSongs2），去重并排除不喜欢的曲目，供生成相似队列。", """{"properties":{"globalID":{"type":"object","description":"种子歌曲"},"count":{"type":"integer","description":"期望返回数量，默认 20"}},"required":["globalID"],"type":"object"}""") { args ->
+        ro("library_get_similar_songs", "以指定歌曲为种子，从服务器查找相似歌曲（OpenSubsonic getSimilarSongs2），去重并排除不喜欢的曲目，供生成相似队列。", """{"properties":{"globalID":{"type":"object","description":"种子歌曲"},"count":{"type":"integer","description":"期望返回数量，默认 20"}},"required":["globalID"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkRead) { args ->
             val gid = args.globalId()
             val seed = graph.catalogRepository.track(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到种子歌曲（可能未同步该服务器）")
@@ -511,23 +654,22 @@ class AssistantToolHost(
             }.toString()
         }
 
-        write("queue_replace", "用给定歌曲列表替换当前播放队列并开始播放（只调用一次即完成整个替换；列表顺序即播放顺序）。", """{"properties":{"globalIDs":{"type":"array","items":{"type":"object"},"description":"目标队列歌曲 globalID（顺序即播放顺序）"},"startIndex":{"type":"integer","description":"从第几首开始播放，默认 0"}},"required":["globalIDs"],"type":"object"}""") { args ->
+        operation("queue_replace", "用给定歌曲列表替换当前播放队列并开始播放（只调用一次即完成整个替换；列表顺序即播放顺序）。", """{"properties":{"globalIDs":{"type":"array","items":{"type":"object"},"description":"目标队列歌曲 globalID（顺序即播放顺序）"},"startIndex":{"type":"integer","description":"从第几首开始播放，默认 0"}},"required":["globalIDs"],"type":"object"}""") { args ->
             val gids = args.globalIdList("globalIDs")
             if (gids.isEmpty()) throw IllegalArgumentException("globalIDs 不能为空")
             val tracks = gids.map { gid ->
                 graph.catalogRepository.track(gid)
                     ?: throw IllegalArgumentException("本地目录中找不到 ${gid.serialized}（可能未同步该服务器）")
             }
-            val controller = requireEngine()
             val start = (args.int("startIndex") ?: 0).coerceIn(0, tracks.lastIndex)
-            controller.playQueue(tracks.map { QueueEntry.of(it) }, start)
-            "已替换播放队列：共 ${tracks.size} 首，从《${tracks[start].title}》开始播放。"
+            playTracks(tracks, start, verifyQueue = true, summary = "已替换队列并开始播放（${tracks.size} 首）")
         }
 
-        write(
+        operation(
             "recommendation_create_playlist",
             "将本地 Recommendation Index 的一个固定分类按置信度排序生成远端歌单。",
             """{"properties":{"name":{"type":"string"},"dimension":{"type":"string"},"tagID":{"type":"string"},"limit":{"type":"integer"}},"required":["name","dimension","tagID"],"type":"object"}""",
+            executionProfile = ToolExecutionProfile.Workflow,
         ) { args ->
             val serverId = activeServerId() ?: throw IllegalArgumentException("没有已连接的服务器")
             val name = args.string("name")?.trim().orEmpty()
@@ -539,20 +681,17 @@ class AssistantToolHost(
             val limit = args.int("limit")?.coerceIn(1, 200) ?: 50
             val tracks = graph.recommendationIndex.tracksForCategory(serverId, dimension, tagId, limit)
             if (tracks.isEmpty()) throw IllegalArgumentException("该推荐分类没有可用歌曲")
-            val playlist = graph.playlistActions.createPlaylist(
-                name = name,
-                serverId = serverId,
-                trackIds = tracks.map { it.id.value },
-            ) ?: throw IllegalStateException("服务器没有返回新建歌单")
-            buildJsonObject {
-                put("ok", true)
-                put("name", playlist.name)
-                put("trackCount", tracks.size)
-                putJsonObject("globalID") {
-                    put("serverID", playlist.serverId.value)
-                    put("remoteID", playlist.id.value)
-                }
-            }.toString()
+            createVerifiedPlaylist(name, serverId, tracks.map { it.id.value }) { playlist ->
+                buildJsonObject {
+                    put("ok", true)
+                    put("name", playlist.name)
+                    put("trackCount", tracks.size)
+                    putJsonObject("globalID") {
+                        put("serverID", playlist.serverId.value)
+                        put("remoteID", playlist.id.value)
+                    }
+                }.toString()
+            }
         }
 
         ro("server_list", "列出已连接的服务器。", emptyParams()) {
@@ -572,7 +711,7 @@ class AssistantToolHost(
             }.toString()
         }
 
-        ro("server_search", "在服务器在线搜索歌曲（OpenSubsonic search3，仅返回歌曲；本地无结果时作为兜底）。", """{"properties":{"q":{"type":"string"},"serverID":{"type":"string"},"limit":{"type":"integer"}},"required":["q"],"type":"object"}""") { args ->
+        ro("server_search", "在服务器在线搜索歌曲（OpenSubsonic search3，仅返回歌曲；本地无结果时作为兜底）。", """{"properties":{"q":{"type":"string"},"serverID":{"type":"string"},"limit":{"type":"integer"}},"required":["q"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkRead) { args ->
             val q = args.string("q") ?: throw IllegalArgumentException("缺少 q")
             val serverId = args.string("serverID")?.let { ServerId(it) } ?: activeServerId()
                 ?: throw IllegalArgumentException("没有已连接的服务器")
@@ -586,7 +725,7 @@ class AssistantToolHost(
             }.toString()
         }
 
-        ro("lyrics_get", "获取某首歌曲的歌词。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.Lyrics) { args ->
+        ro("lyrics_get", "获取某首歌曲的歌词。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.Lyrics, executionProfile = ToolExecutionProfile.NetworkRead) { args ->
             val gid = args.globalId()
             val track = graph.catalogRepository.track(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该歌曲")
@@ -623,93 +762,104 @@ class AssistantToolHost(
 
         // ================= Write（reversible；授权由 consent 门控制） =================
 
-        write("playTrack", "立即播放指定歌曲。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
+        operation("playTrack", "立即播放指定歌曲。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkRead) { args ->
             val gid = args.globalId()
             val track = graph.catalogRepository.track(gid)
-                ?: throw IllegalArgumentException("本地目录中找不到该歌曲")
-            val controller = requireEngine()
-            controller.playQueue(listOf(QueueEntry.of(track)), 0)
-            "已开始播放《${track.title}》- ${track.artistName}"
+                ?: graph.registry.client(gid.serverId)?.song(gid.remoteId)
+                ?: return@operation AgentOperationReceipt.failed("本地和目标服务器都未找到可播放的歌曲")
+            playTracks(listOf(track), summary = "已开始播放《${track.title}》")
         }
 
-        write("playAlbum", "按顺序播放整个专辑。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
+        operation("playAlbum", "按顺序播放整个专辑。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
             val gid = args.globalId()
             val album = graph.catalogRepository.album(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该专辑")
             val tracks = graph.catalogRepository.albumTracks(album.globalId)
             if (tracks.isEmpty()) throw IllegalArgumentException("专辑没有可播放的曲目")
-            val controller = requireEngine()
-            controller.playQueue(tracks.map { QueueEntry.of(it) }, 0)
-            "已开始播放专辑《${album.title}》- ${album.artistName}（${tracks.size} 首）"
+            playTracks(tracks, summary = "已开始播放专辑《${album.title}》（${tracks.size} 首）")
         }
 
-        write("playPlaylist", "播放整个歌单。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
+        operation("playPlaylist", "播放整个歌单。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
             val gid = args.globalId()
             val playlist = graph.catalogRepository.playlist(gid)
                 ?: throw IllegalArgumentException("找不到该歌单")
             val tracks = graph.catalogRepository.playlistTracks(playlist.globalId)
             if (tracks.isEmpty()) throw IllegalArgumentException("歌单没有可播放的曲目")
-            val controller = requireEngine()
-            controller.playQueue(tracks.map { QueueEntry.of(it) }, 0)
-            "已开始播放歌单「${playlist.name}」（${tracks.size} 首）"
+            playTracks(tracks, summary = "已开始播放歌单「${playlist.name}」（${tracks.size} 首）")
         }
 
-        write("addToQueue", "把歌曲追加到播放队列末尾（不打断当前播放）。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
+        operation("addToQueue", "把歌曲追加到播放队列末尾（不打断当前播放）。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
             val gid = args.globalId()
             val track = graph.catalogRepository.track(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该歌曲")
-            val controller = requireEngine()
-            controller.appendToQueue(listOf(QueueEntry.of(track)))
-            "已把《${track.title}》加入队列"
+            queueMutation { controller, expected ->
+                val entry = QueueEntry.of(track)
+                expected.add(entry)
+                controller.appendToQueue(listOf(entry))
+                "已把《${track.title}》加入队列"
+            }
         }
 
-        write("playNext", "把歌曲插到当前播放之后（下一首播放）。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
+        operation("playNext", "把歌曲插到当前播放之后（下一首播放）。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
             val gid = args.globalId()
             val track = graph.catalogRepository.track(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该歌曲")
-            val controller = requireEngine()
-            controller.insertNext(listOf(QueueEntry.of(track)))
-            "已把《${track.title}》设为下一首播放"
+            queueMutation { controller, expected ->
+                val entry = QueueEntry.of(track)
+                val index = ((controller.queue.value.currentLogicalIndex ?: -1) + 1).coerceIn(0, expected.size)
+                expected.add(index, entry)
+                controller.insertNext(listOf(entry))
+                "已把《${track.title}》插入待播队列"
+            }
         }
 
-        write("pause", "暂停当前播放。", emptyParams()) {
-            val controller = requireEngine()
-            val state = controller.playback.value
-            if (state.entry == null) throw IllegalArgumentException("当前没有播放内容")
-            if (state.state is com.auralis.core.domain.PlaybackState.Paused) "当前已处于暂停状态" else { controller.pause(); "已暂停" }
+        operation("pause", "暂停当前播放。", emptyParams()) {
+            withContext(Dispatchers.Main.immediate) {
+                val controller = requireEngine()
+                val snapshot = controller.playback.value
+                val entry = snapshot.entry?.takeIf { it.id == snapshot.activeMediaEntryId }
+                    ?: return@withContext AgentOperationReceipt.failed("当前没有可暂停的播放")
+                if (snapshot.state == PlaybackState.Paused) return@withContext AgentOperationReceipt.confirmed("当前已暂停")
+                submitted("暂停操作已提交，正在核验播放器状态。")
+                controller.pause()
+                awaitPlayback(controller, entry, "已暂停", PlaybackState.Paused)
+            }
         }
 
-        write("resume", "继续播放。", emptyParams()) {
-            val controller = requireEngine()
-            val state = controller.playback.value
-            if (state.entry == null) throw IllegalArgumentException("当前没有播放内容")
-            if (state.state is com.auralis.core.domain.PlaybackState.Playing) "当前已在播放" else { controller.togglePlayPause(); "已继续播放" }
+        operation("resume", "继续播放。", emptyParams()) {
+            withContext(Dispatchers.Main.immediate) {
+                val controller = requireEngine()
+                val snapshot = controller.playback.value
+                val entry = snapshot.entry ?: return@withContext AgentOperationReceipt.failed("当前没有可继续播放的歌曲")
+                if (snapshot.state == PlaybackState.Playing && snapshot.activeMediaEntryId == entry.id) {
+                    return@withContext AgentOperationReceipt.confirmed("当前已在播放")
+                }
+                submitted("继续播放的操作已提交，正在核验播放器状态。")
+                if (snapshot.state is PlaybackState.Failed || snapshot.activeMediaEntryId == null) controller.playOccurrence(entry.id)
+                else controller.resume()
+                awaitPlayback(controller, entry, "已继续播放")
+            }
         }
 
-        write("seek", "跳转到指定秒数。", """{"properties":{"positionSeconds":{"type":"number"}},"required":["positionSeconds"],"type":"object"}""") { args ->
+        operation("seek", "跳转到指定秒数。", """{"properties":{"positionSeconds":{"type":"number"}},"required":["positionSeconds"],"type":"object"}""") { args ->
             val seconds = args.double("positionSeconds") ?: throw IllegalArgumentException("缺少 positionSeconds")
-            val controller = requireEngine()
-            val snapshot = controller.playback.value
-            if (snapshot.entry == null) throw IllegalArgumentException("当前没有播放内容")
-            controller.seekTo((seconds * 1000).toLong())
-            "已跳转到 ${seconds} 秒"
+            withContext(Dispatchers.Main.immediate) {
+                val controller = requireEngine()
+                val snapshot = controller.playback.value
+                val entry = snapshot.entry?.takeIf { it.id == snapshot.activeMediaEntryId }
+                    ?: return@withContext AgentOperationReceipt.failed("当前没有可定位的播放")
+                val end = snapshot.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+                val target = (seconds * 1000).toLong().coerceIn(0, end)
+                submitted("定位操作已提交，正在核验播放位置。")
+                controller.seekTo(target)
+                awaitPlayback(controller, entry, "已定位到 ${target / 1000} 秒", null, target)
+            }
         }
 
-        write("next", "播放下一首。", emptyParams()) {
-            val controller = requireEngine()
-            if (controller.queue.value.entries.isEmpty()) throw IllegalArgumentException("队列为空")
-            controller.next()
-            "已切到下一首"
-        }
+        operation("next", "播放下一首。", emptyParams()) { navigate(forward = true) }
+        operation("previous", "播放上一首。", emptyParams()) { navigate(forward = false) }
 
-        write("previous", "播放上一首。", emptyParams()) {
-            val controller = requireEngine()
-            if (controller.queue.value.entries.isEmpty()) throw IllegalArgumentException("队列为空")
-            controller.previous()
-            "已切到上一首"
-        }
-
-        write("likeTrack", "收藏指定歌曲。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings) { args ->
+        write("likeTrack", "收藏指定歌曲。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings, executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId()
             val track = graph.catalogRepository.track(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该歌曲")
@@ -720,7 +870,7 @@ class AssistantToolHost(
             }
         }
 
-        write("unlikeTrack", "取消收藏指定歌曲。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings) { args ->
+        write("unlikeTrack", "取消收藏指定歌曲。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings, executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId()
             val track = graph.catalogRepository.track(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该歌曲")
@@ -731,7 +881,7 @@ class AssistantToolHost(
             }
         }
 
-        write("favoriteAlbum", "收藏指定专辑。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
+        write("favoriteAlbum", "收藏指定专辑。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId()
             val album = graph.catalogRepository.album(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该专辑")
@@ -743,7 +893,7 @@ class AssistantToolHost(
             }
         }
 
-        write("unfavoriteAlbum", "取消收藏指定专辑。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""") { args ->
+        write("unfavoriteAlbum", "取消收藏指定专辑。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId()
             val album = graph.catalogRepository.album(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该专辑")
@@ -755,7 +905,7 @@ class AssistantToolHost(
             }
         }
 
-        write("setRating", "给歌曲评分（1-5 星）。", """{"properties":{"globalID":{"type":"object"},"rating":{"type":"integer"}},"required":["globalID","rating"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings) { args ->
+        write("setRating", "给歌曲评分（1-5 星）。", """{"properties":{"globalID":{"type":"object"},"rating":{"type":"integer"}},"required":["globalID","rating"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings, executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId()
             val rating = args.int("rating") ?: throw IllegalArgumentException("缺少 rating")
             if (rating !in 1..5) throw IllegalArgumentException("rating 必须在 1-5")
@@ -765,7 +915,7 @@ class AssistantToolHost(
             "已把《${track.title}》评为 $rating 星"
         }
 
-        write("clearRating", "清除歌曲评分。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings) { args ->
+        write("clearRating", "清除歌曲评分。", """{"properties":{"globalID":{"type":"object"}},"required":["globalID"],"type":"object"}""", category = AiPrivacyCategory.FavoritesAndRatings, executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId()
             val track = graph.catalogRepository.track(gid)
                 ?: throw IllegalArgumentException("本地目录中找不到该歌曲")
@@ -773,31 +923,34 @@ class AssistantToolHost(
             "已清除《${track.title}》的评分"
         }
 
-        write("createPlaylist", "新建歌单。", """{"properties":{"name":{"type":"string"},"serverID":{"type":"string"}},"required":["name"],"type":"object"}""") { args ->
+        operation("createPlaylist", "新建歌单。", """{"properties":{"name":{"type":"string"},"serverID":{"type":"string"}},"required":["name"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val name = args.string("name") ?: throw IllegalArgumentException("缺少 name")
             val serverId = args.string("serverID")?.let { ServerId(it) } ?: activeServerId()
                 ?: throw IllegalArgumentException("没有已连接的服务器，无法创建歌单")
-            val created = graph.playlistActions.createPlaylist(name.trim(), serverId)
-                ?: throw IllegalArgumentException("服务器创建歌单失败")
-            "已创建歌单「${created.name}」"
+            createVerifiedPlaylist(name.trim(), serverId)
         }
 
-        write("renamePlaylist", "重命名歌单。", """{"properties":{"playlistGID":{"type":"object"},"name":{"type":"string"}},"required":["playlistGID","name"],"type":"object"}""") { args ->
+        operation("renamePlaylist", "重命名歌单。", """{"properties":{"playlistGID":{"type":"object"},"name":{"type":"string"}},"required":["playlistGID","name"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId("playlistGID")
-            val name = args.string("name") ?: throw IllegalArgumentException("缺少 name")
-            val playlist = graph.catalogRepository.playlist(gid)
-                ?: throw IllegalArgumentException("找不到该歌单")
-            val ok = graph.playlistActions.rename(playlist, name.trim())
-            if (!ok) throw IllegalArgumentException("服务器重命名失败")
-            "已重命名为「${name.trim()}」"
+            val name = args.string("name")?.trim().orEmpty()
+            require(name.isNotEmpty()) { "歌单名称不能为空" }
+            val playlist = editablePlaylist(gid)
+            val client = requirePlaylistClient(playlist.serverId)
+            val before = readPlaylist(client, gid)?.takeUnless { it.isReadOnly }
+                ?: return@operation AgentOperationReceipt.failed("无法读取服务器上的可编辑歌单，操作未提交。")
+            if (before.name == name) return@operation AgentOperationReceipt.confirmed("歌单当前名称已是「$name」")
+            mutatePlaylist(
+                write = { graph.playlistActions.rename(before, name) },
+                verify = { readPlaylist(client, gid)?.name == name },
+                summary = "已重命名为「$name」",
+            )
         }
 
-        write("addTracksToPlaylist", "把歌曲加入歌单。", """{"properties":{"playlistGID":{"type":"object"},"trackGIDs":{"type":"array","items":{"type":"object"}}},"required":["playlistGID","trackGIDs"],"type":"object"}""") { args ->
+        operation("addTracksToPlaylist", "把歌曲加入歌单。", """{"properties":{"playlistGID":{"type":"object"},"trackGIDs":{"type":"array","items":{"type":"object"}}},"required":["playlistGID","trackGIDs"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId("playlistGID")
             val trackGids = args.globalIdList("trackGIDs")
             if (trackGids.isEmpty()) throw IllegalArgumentException("trackGIDs 为空")
-            val playlist = graph.catalogRepository.playlist(gid)
-                ?: throw IllegalArgumentException("找不到该歌单")
+            val playlist = editablePlaylist(gid)
             val tracks = trackGids.map { t ->
                 val track = graph.catalogRepository.track(t)
                     ?: throw IllegalArgumentException("找不到歌曲 ${t.serialized}（未同步？）")
@@ -806,52 +959,73 @@ class AssistantToolHost(
                 }
                 track
             }
-            val ok = graph.playlistActions.addTracks(playlist, tracks)
-            if (!ok) throw IllegalArgumentException("服务器添加失败")
-            "已把 ${tracks.size} 首歌曲加入歌单「${playlist.name}」"
+            val client = requirePlaylistClient(playlist.serverId)
+            val before = readPlaylist(client, gid)?.takeUnless { it.isReadOnly }
+                ?: return@operation AgentOperationReceipt.failed("无法读取服务器上的可编辑歌单，操作未提交。")
+            val expected = before.trackIds + tracks.map { it.id }
+            mutatePlaylist(
+                write = { graph.playlistActions.addTracks(before, tracks) },
+                verify = { readPlaylist(client, gid)?.trackIds == expected },
+                summary = "已把 ${tracks.size} 首歌曲加入歌单「${before.name}」",
+            )
         }
 
-        write("removeTracksFromPlaylist", "从歌单移除指定下标的歌曲（indices 从 0 开始）。", """{"properties":{"playlistGID":{"type":"object"},"indices":{"type":"array","items":{"type":"integer"}}},"required":["playlistGID","indices"],"type":"object"}""") { args ->
+        operation("removeTracksFromPlaylist", "从歌单移除指定下标的歌曲（indices 从 0 开始）。", """{"properties":{"playlistGID":{"type":"object"},"indices":{"type":"array","items":{"type":"integer"}}},"required":["playlistGID","indices"],"type":"object"}""", executionProfile = ToolExecutionProfile.NetworkWrite) { args ->
             val gid = args.globalId("playlistGID")
-            val indices = intList("indices", args).distinct().sorted()
+            val indices = intList("indices", args).toSet()
             if (indices.isEmpty()) throw IllegalArgumentException("indices 为空")
-            val playlist = graph.catalogRepository.playlist(gid)
-                ?: throw IllegalArgumentException("找不到该歌单")
-            val ok = graph.playlistActions.removeAt(playlist, indices)
-            if (!ok) throw IllegalArgumentException("服务器移除失败")
-            "已从歌单移除 ${indices.size} 首歌曲"
+            val playlist = editablePlaylist(gid)
+            val client = requirePlaylistClient(playlist.serverId)
+            val before = readPlaylist(client, gid)?.takeUnless { it.isReadOnly }
+                ?: return@operation AgentOperationReceipt.failed("无法读取服务器上的可编辑歌单，操作未提交。")
+            if (before.trackIds != playlist.trackIds || indices.any { it !in before.trackIds.indices }) {
+                return@operation AgentOperationReceipt.failed("歌单下标无效或本地曲目顺序已过期，请刷新歌单后重试。")
+            }
+            val expected = before.trackIds.filterIndexed { index, _ -> index !in indices }
+            mutatePlaylist(
+                write = { graph.playlistActions.removeAt(before, indices.sorted()) },
+                verify = { readPlaylist(client, gid)?.trackIds == expected },
+                summary = "已从歌单移除 ${indices.size} 首歌曲",
+            )
         }
 
-        write("queue_remove", "从播放队列移除指定条目（entryID 见 getCurrentQueue）。", """{"properties":{"entryID":{"type":"string"}},"required":["entryID"],"type":"object"}""") { args ->
+        operation("queue_remove", "从播放队列移除指定条目（entryID 见 getCurrentQueue）。", """{"properties":{"entryID":{"type":"string"}},"required":["entryID"],"type":"object"}""") { args ->
             val entryId = args.string("entryID") ?: throw IllegalArgumentException("缺少 entryID")
-            val controller = requireEngine()
-            controller.removeOccurrence(QueueEntryId(entryId))
-            "已从队列移除该条目"
+            queueMutation { controller, expected ->
+                val id = QueueEntryId(entryId)
+                require(expected.removeAll { it.id == id }) { "播放队列中找不到指定条目，未移除" }
+                controller.removeOccurrence(id)
+                "已从队列移除该条目"
+            }
         }
 
-        write("queue_save_as_playlist", "把当前播放队列存为歌单。", """{"properties":{"name":{"type":"string"}},"required":["name"],"type":"object"}""") { args ->
+        operation("queue_save_as_playlist", "把当前播放队列存为歌单。", """{"properties":{"name":{"type":"string"}},"required":["name"],"type":"object"}""", executionProfile = ToolExecutionProfile.Workflow) { args ->
             val name = args.string("name") ?: throw IllegalArgumentException("缺少 name")
             val serverId = activeServerId() ?: throw IllegalArgumentException("没有已连接的服务器")
-            val queue = LocalPlaybackHost.controller().queue.value
-            val tracks = queue.entries.map { it.track }
+            val tracks = requireEngine().logicalQueueSnapshot().map { it.track }
             if (tracks.isEmpty()) throw IllegalArgumentException("播放队列为空")
             if (tracks.any { it.serverId.value != serverId.value }) {
                 throw IllegalArgumentException("队列混有多个服务器内容，无法整单保存，已拒绝执行")
             }
-            val created = graph.playlistActions.createPlaylist(name.trim(), serverId, tracks.map { it.id.value })
-                ?: throw IllegalArgumentException("服务器创建歌单失败")
-            "已把当前队列（${tracks.size} 首）存为歌单「${created.name}」"
+            createVerifiedPlaylist(name.trim(), serverId, tracks.map { it.id.value })
         }
 
         // ================= Destructive（逐次确认，绑定 runID） =================
 
-        destructive("deletePlaylist", "永久删除歌单（不可恢复）。", """{"properties":{"playlistGID":{"type":"object"}},"required":["playlistGID"],"type":"object"}""") { args ->
+        operation(
+            "deletePlaylist", "永久删除歌单（不可恢复）。",
+            """{"properties":{"playlistGID":{"type":"object"}},"required":["playlistGID"],"type":"object"}""",
+            executionProfile = ToolExecutionProfile.NetworkWrite,
+            confirmation = ToolConfirmationPolicy.Destructive,
+        ) { args ->
             val gid = args.globalId("playlistGID")
-            val playlist = graph.catalogRepository.playlist(gid)
-                ?: throw IllegalArgumentException("找不到该歌单")
-            val ok = graph.playlistActions.delete(playlist)
-            if (!ok) throw IllegalArgumentException("服务器删除失败")
-            "已删除歌单「${playlist.name}」"
+            val playlist = editablePlaylist(gid)
+            val client = requirePlaylistClient(playlist.serverId)
+            mutatePlaylist(
+                write = { graph.playlistActions.delete(playlist) },
+                verify = { !client.hasPlaylist(gid.remoteId) },
+                summary = "已删除歌单「${playlist.name}」",
+            )
         }
     }
 
@@ -928,10 +1102,12 @@ class AssistantToolHost(
         description: String,
         parametersJson: String?,
         category: AiPrivacyCategory? = null,
+        executionProfile: ToolExecutionProfile = ToolExecutionProfile.LocalRead,
         executor: suspend (Map<String, JsonElement>) -> String,
     ) {
         registry.register(
-            AgentToolDescriptor(name, description, parametersJson, ToolSideEffect.ReadOnly, disclosureCategory = category),
+            AgentToolDescriptor(name, description, parametersJson, ToolSideEffect.ReadOnly,
+                disclosureCategory = category, executionProfile = executionProfile),
             executor,
         )
     }
@@ -941,22 +1117,26 @@ class AssistantToolHost(
         description: String,
         parametersJson: String?,
         category: AiPrivacyCategory? = null,
+        executionProfile: ToolExecutionProfile = ToolExecutionProfile.LocalOperation,
         executor: suspend (Map<String, JsonElement>) -> String,
     ) {
         registry.register(
-            AgentToolDescriptor(name, description, parametersJson, ToolSideEffect.Write, ToolConfirmationPolicy.None, disclosureCategory = category),
+            AgentToolDescriptor(name, description, parametersJson, ToolSideEffect.Write, ToolConfirmationPolicy.None,
+                disclosureCategory = category, executionProfile = executionProfile),
             executor,
         )
     }
 
-    private fun destructive(
+    private fun operation(
         name: String,
         description: String,
         parametersJson: String?,
-        executor: suspend (Map<String, JsonElement>) -> String,
+        executionProfile: ToolExecutionProfile = ToolExecutionProfile.LocalOperation,
+        confirmation: ToolConfirmationPolicy = ToolConfirmationPolicy.None,
+        executor: suspend AgentOperationContext.(Map<String, JsonElement>) -> AgentOperationReceipt,
     ) {
-        registry.register(
-            AgentToolDescriptor(name, description, parametersJson, ToolSideEffect.Write, ToolConfirmationPolicy.Destructive),
+        registry.registerOperation(
+            AgentToolDescriptor(name, description, parametersJson, ToolSideEffect.Write, confirmation, executionProfile = executionProfile),
             executor,
         )
     }

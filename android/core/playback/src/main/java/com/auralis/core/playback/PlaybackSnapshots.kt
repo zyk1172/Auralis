@@ -27,6 +27,8 @@ data class PlaybackSnapshot(
     val pendingSeekMs: Long? = null,
     /** 已下载（本地文件播放）。 */
     val isLocalSource: Boolean = false,
+    /** Identity of the item installed in Media3, independent of a pending logical selection. */
+    val activeMediaEntryId: QueueEntryId? = null,
 ) {
     companion object {
         val Empty = PlaybackSnapshot()

@@ -263,6 +263,13 @@ class OpenSubsonicClient(
             OpenSubsonicMapper.playlist(it, serverId)
         }
 
+    /** Used to verify deletion. A missing list payload cannot prove absence. */
+    suspend fun hasPlaylist(id: String): Boolean {
+        val playlists = request(OpenSubsonicEndpoint.GetPlaylists).playlists
+            ?: throw OpenSubsonicException(OpenSubsonicError.InvalidResponse("Missing playlists payload"))
+        return playlists.playlist.any { it.id?.value == id }
+    }
+
     suspend fun createPlaylist(name: String, trackIds: List<String>): PlaylistId? {
         val params = mutableListOf("name" to name)
         trackIds.forEach { params += "songId" to it }

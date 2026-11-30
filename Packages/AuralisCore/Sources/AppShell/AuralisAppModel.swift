@@ -105,9 +105,13 @@ public final class AuralisAppModel: ObservableObject {
     }
 
     /// 持久化与完整队列操作使用逻辑上下文；窗口只负责 SwiftUI 展示和播放热路径。
-    private var logicalQueueTracks: [Track] {
+    var logicalQueueTracks: [Track] {
         largeLogicalContext ?? queueStore.tracks
     }
+
+    var logicalQueueCurrentIndex: Int? { largeLogicalCurrentIndex ?? queueStore.currentIndex }
+    var queueWindowStart: Int { largeLogicalWindowStart ?? 0 }
+    var isQueueWindowed: Bool { largeLogicalContext != nil }
 
     /// 安装一个大队列的可见窗口，并把当前项精确定位到 logical occurrence。
     /// 不能只按 GlobalID 选第一项：同一首歌可能在逻辑队列中出现多次。
@@ -810,10 +814,15 @@ public final class AuralisAppModel: ObservableObject {
     /// 当前播放任务，用于取消之前的播放操作（快速切歌时避免竞态条件）。
     private var playbackTask: Task<Void, Never>?
     private var playbackRecoveryTask: Task<Void, Never>?
-    private var playbackIntentGeneration: UInt64 = 0
+    private(set) var playbackIntentGeneration: UInt64 = 0
+    var receiptPlaybackEngine: AVFoundationPlaybackEngine? { engine as? AVFoundationPlaybackEngine }
+    let playbackIntentUpdates = PassthroughSubject<Void, Never>()
+    private(set) var settledSelectionGeneration: UInt64?
+    private(set) var lastSeekExecution: Task<Bool, Never>?
 
     private func invalidatePlaybackIntent() {
         playbackIntentGeneration &+= 1
+        playbackIntentUpdates.send()
         playbackRecoveryTask?.cancel()
         playbackRecoveryTask = nil
     }
@@ -2458,7 +2467,14 @@ public final class AuralisAppModel: ObservableObject {
         // 快速切歌时取消之前的播放任务，避免多个 engine.play() 并发导致竞态条件和卡死。
         playbackTask?.cancel()
         CrashLog.shared.log("取消之前的播放任务，创建新任务")
+        let selectionGeneration = playbackIntentGeneration
         playbackTask = Task { @MainActor in
+            defer {
+                if self.playbackIntentGeneration == selectionGeneration {
+                    self.settledSelectionGeneration = selectionGeneration
+                    self.playbackIntentUpdates.send()
+                }
+            }
             // 先立即同步控制中心 / 锁屏 / 灵动岛：即使歌曲还在缓冲，也先显示歌曲信息，
             // 避免「播放了但控制中心看不到」。播放成功后再刷新进度。
             self.syncNowPlayingTrack()
@@ -2858,7 +2874,7 @@ public final class AuralisAppModel: ObservableObject {
 
     public func sendAssistantMessage() {
         let text = assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, !agentCoordinator.isRunning else { return }
         assistantDraft = ""
         agentCoordinator.send(text)
     }
@@ -3762,6 +3778,16 @@ public final class AuralisAppModel: ObservableObject {
         !Task.isCancelled && playlistSessionRevision == revision && catalog.activeServerID == serverID
     }
 
+    func fetchPlaylistSnapshot(_ id: GlobalID) async throws -> Playlist? {
+        try await connector.fetchPlaylistSnapshot(serverID: id.serverID, playlistID: PlaylistID(rawValue: id.remoteID))
+    }
+
+    private func submitPlaylistMutation(_ revision: UInt64, serverID: ServerID) async -> Bool {
+        guard ToolExecutionContext.permitsMutationCommit else { return false }
+        await ToolExecutionContext.reportSubmission("歌单操作已提交，正在核验服务器结果。")
+        return playlistSessionIsCurrent(revision, serverID: serverID) && ToolExecutionContext.permitsMutationCommit
+    }
+
     /// 把歌曲追加到服务器歌单，成功后同步更新本地歌单缓存。
     @discardableResult
     public func addToPlaylist(_ playlist: Playlist, track: Track) async -> Bool {
@@ -3780,6 +3806,7 @@ public final class AuralisAppModel: ObservableObject {
               let index = playlistIndex(gid), !catalog.playlists[index].isReadOnly,
               tracks.allSatisfy({ $0.serverID == gid.serverID }) else { return false }
         guard !tracks.isEmpty else { return true }
+        guard await submitPlaylistMutation(revision, serverID: gid.serverID) else { return false }
         let succeeded = await connector.addTracksToPlaylist(
             serverID: gid.serverID, playlistID: playlist.id, trackIDs: tracks.map(\.id)
         )
@@ -3799,6 +3826,7 @@ public final class AuralisAppModel: ObservableObject {
         guard !trimmed.isEmpty else { return nil }
         guard let serverID = catalog.activeServerID else { return nil }
         let revision = playlistSessionRevision
+        guard await submitPlaylistMutation(revision, serverID: serverID) else { return nil }
         guard let playlist = await connector.createPlaylist(serverID: serverID, name: trimmed, trackIDs: trackIDs) else { return nil }
         guard playlistSessionIsCurrent(revision, serverID: serverID) else { return playlist }
         if let index = playlistIndex(playlistIdentity(playlist)) {
@@ -3816,8 +3844,8 @@ public final class AuralisAppModel: ObservableObject {
     public func renamePlaylist(id: PlaylistID, to name: String) async -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        guard let initial = catalog.playlists.first(where: { $0.id == id }) else { return false }
-        let gid = playlistIdentity(initial)
+        guard let serverID = catalog.activeServerID else { return false }
+        let gid = GlobalID(serverID: serverID, remoteID: id.rawValue)
         let revision = playlistSessionRevision
         await playlistOperations.acquire(gid)
         defer { playlistOperations.release(gid) }
@@ -3826,7 +3854,7 @@ public final class AuralisAppModel: ObservableObject {
         let playlist = catalog.playlists[index]
         // R06：readonly 歌单禁止修改。
         guard !playlist.isReadOnly else { return false }
-        let serverID = playlist.serverID
+        guard await submitPlaylistMutation(revision, serverID: serverID) else { return false }
         let succeeded = await connector.renamePlaylist(serverID: serverID, playlistID: id, name: trimmed)
         if succeeded, playlistSessionIsCurrent(revision, serverID: gid.serverID), let index = playlistIndex(gid) {
             catalog.playlists[index].name = trimmed
@@ -3839,9 +3867,14 @@ public final class AuralisAppModel: ObservableObject {
     /// 按下标批量移除歌单中的曲目（曲目本身仍留在音乐库）。
     @discardableResult
     public func removeFromPlaylist(id: PlaylistID, atIndices indices: [Int]) async -> Bool {
+        guard let serverID = catalog.activeServerID else { return false }
+        return await removeFromPlaylist(globalID: GlobalID(serverID: serverID, remoteID: id.rawValue), atIndices: indices, expectedTracks: nil)
+    }
+
+    func removeFromPlaylist(globalID gid: GlobalID, atIndices indices: [Int], expectedTracks: [TrackID]?) async -> Bool {
         guard !indices.isEmpty else { return false }
-        guard let initial = catalog.playlists.first(where: { $0.id == id }) else { return false }
-        let gid = playlistIdentity(initial)
+        let serverID = gid.serverID
+        let id = PlaylistID(rawValue: gid.remoteID)
         let revision = playlistSessionRevision
         await playlistOperations.acquire(gid)
         defer { playlistOperations.release(gid) }
@@ -3849,8 +3882,9 @@ public final class AuralisAppModel: ObservableObject {
               let index = playlistIndex(gid) else { return false }
         let playlist = catalog.playlists[index]
         // R06：readonly 歌单禁止修改。
-        guard !playlist.isReadOnly else { return false }
-        let serverID = playlist.serverID
+        guard !playlist.isReadOnly,
+              expectedTracks.map({ $0 == playlist.trackIDs }) ?? true,
+              await submitPlaylistMutation(revision, serverID: serverID) else { return false }
         let succeeded = await connector.removeFromPlaylist(serverID: serverID, playlistID: id, indices: indices)
         if succeeded, playlistSessionIsCurrent(revision, serverID: gid.serverID),
            let index = playlistIndex(gid) {
@@ -3878,8 +3912,13 @@ public final class AuralisAppModel: ObservableObject {
     /// 调整歌单内曲目顺序（R02：单请求整表替换，避免「清空→追加」的数据丢失窗口）。
     @discardableResult
     public func reorderPlaylist(id: PlaylistID, from: Int, to: Int) async -> Bool {
-        guard let initial = catalog.playlists.first(where: { $0.id == id }) else { return false }
-        let gid = playlistIdentity(initial)
+        guard let serverID = catalog.activeServerID else { return false }
+        return await reorderPlaylist(globalID: GlobalID(serverID: serverID, remoteID: id.rawValue), from: from, to: to, expectedTracks: nil)
+    }
+
+    func reorderPlaylist(globalID gid: GlobalID, from: Int, to: Int, expectedTracks: [TrackID]?) async -> Bool {
+        let serverID = gid.serverID
+        let id = PlaylistID(rawValue: gid.remoteID)
         let revision = playlistSessionRevision
         await playlistOperations.acquire(gid)
         defer { playlistOperations.release(gid) }
@@ -3887,12 +3926,12 @@ public final class AuralisAppModel: ObservableObject {
               let index = playlistIndex(gid) else { return false }
         let playlist = catalog.playlists[index]
         // R06：readonly 歌单禁止修改。
-        guard !catalog.playlists[index].isReadOnly else { return false }
-        let serverID = playlist.serverID
+        guard !playlist.isReadOnly, expectedTracks.map({ $0 == playlist.trackIDs }) ?? true else { return false }
         var ids = playlist.trackIDs
         guard ids.indices.contains(from) else { return false }
         let moved = ids.remove(at: from)
         ids.insert(moved, at: min(max(to, 0), ids.count))
+        guard await submitPlaylistMutation(revision, serverID: serverID) else { return false }
         let succeeded = await connector.replacePlaylistTracks(serverID: serverID, playlistID: id, trackIDs: ids)
         if succeeded, playlistSessionIsCurrent(revision, serverID: gid.serverID),
            let index = playlistIndex(gid) {
@@ -3947,6 +3986,7 @@ public final class AuralisAppModel: ObservableObject {
             playlistDeletionError = String(localized: "该歌单为只读歌单，无法删除。", bundle: .module)
             return false
         }
+        guard await submitPlaylistMutation(revision, serverID: globalID.serverID) else { return false }
         let succeeded = await connector.deletePlaylist(serverID: globalID.serverID, playlistID: playlistID)
         guard succeeded else {
             playlistDeletionError = String(localized: "服务器未确认删除。请检查网络与歌单权限后重试。", bundle: .module)
@@ -4459,22 +4499,33 @@ public final class AuralisAppModel: ObservableObject {
         seekToAbsolute(max(playbackPosition - seconds, 0))
     }
 
-    private func seekToAbsolute(_ position: TimeInterval) {
+    @discardableResult
+    func seekToAbsolute(_ position: TimeInterval) -> Task<Bool, Never> {
         playbackPosition = position
         schedulePlaybackSessionPersistence()
-        let identity = queueIdentity(currentTrack)
-        Task {
+        let track = currentTrack
+        let generation = playbackIntentGeneration
+        let task = Task {
             // seek 竞态防护（P2-18）：执行前若已切歌则放弃旧 seek，避免落到新曲目。
             // 用 GlobalID 比较，切换服务器后同 TrackID 不会误通过。
-            guard queueIdentity(self.currentTrack) == identity else { return }
+            guard self.playbackIntentIsCurrent(generation, track: track),
+                  ToolExecutionContext.permitsMutationCommit else { return false }
             await engine.seek(to: position)
+            guard self.playbackIntentIsCurrent(generation, track: track) else { return false }
             musicHaptics.seek(
                 position: position,
                 playing: playbackState == .playing,
                 rate: Double(playbackRate)
             )
             mediaIntegration.seekCompleted(position: position, isPlaying: playbackState == .playing, rate: playbackState == .playing ? playbackRate : 0)
+            let actualPosition = await engine.currentPosition()
+            guard self.playbackIntentIsCurrent(generation, track: track) else { return false }
+            let content = liveActivityContent()
+            Task { await liveActivityManager.updatePlayback(content, reason: .seek) }
+            return actualPosition.map { abs($0 - position) <= 1 } == true
         }
+        lastSeekExecution = task
+        return task
     }
 
     public func next() {

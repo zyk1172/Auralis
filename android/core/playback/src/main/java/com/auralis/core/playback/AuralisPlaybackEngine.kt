@@ -117,6 +117,12 @@ class AuralisPlaybackEngine(
                 publishPlaybackState()
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playerListMutation) return
+                if (!playWhenReady) stallTimeoutJob?.cancel()
+                publishPlaybackState()
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (playerListMutation) return
                 updateCurrentFromPlayer()
@@ -257,19 +263,23 @@ class AuralisPlaybackEngine(
     }
 
     fun next() {
-        scope.launch { advanceUser() }
+        scope.launch { navigateForward() }
     }
 
     fun previous() {
-        scope.launch {
-            val position = player.currentPosition
-            if (PlaybackLogic.shouldRestartInsteadOfPrevious(position)) {
-                player.seekTo(0)
-                publishPlaybackState()
-                return@launch
-            }
-            backUser()
+        scope.launch { navigateBackward() }
+    }
+
+    suspend fun navigateForward(): PlaybackNavigationResult = withContext(Dispatchers.Main.immediate) { advanceUser() }
+
+    suspend fun navigateBackward(): PlaybackNavigationResult = withContext(Dispatchers.Main.immediate) {
+        val current = currentQueueEntry() ?: return@withContext PlaybackNavigationResult.NoTarget
+        if (PlaybackLogic.shouldRestartInsteadOfPrevious(player.currentPosition)) {
+            player.seekTo(0)
+            publishPlaybackState()
+            return@withContext PlaybackNavigationResult.Restarted(current)
         }
+        backUser()
     }
 
     fun cyclePlayMode() {
@@ -350,6 +360,9 @@ class AuralisPlaybackEngine(
         publishAll()
     }
 
+    suspend fun logicalQueueSnapshot(): List<QueueEntry> =
+        withContext(Dispatchers.Main.immediate) { logicalQueue.toList() }
+
     /** Mac `clearUpcoming`: keep the current occurrence and everything behind it, drop only future. */
     fun clearUpcoming() {
         if (currentLogical !in logicalQueue.indices || currentLogical >= logicalQueue.lastIndex) return
@@ -396,12 +409,12 @@ class AuralisPlaybackEngine(
         }
     }
 
-    private suspend fun awaitPlayAt(logicalIndex: Int, startAtMs: Long, seekMode: Boolean) {
+    private suspend fun awaitPlayAt(logicalIndex: Int, startAtMs: Long, seekMode: Boolean): Boolean {
         val generation = ++windowGeneration
         val targetWindow = QueueWindowing.initialWindow(logicalQueue.size, logicalIndex)
-        val entry = logicalQueue.getOrNull(logicalIndex) ?: return
+        val entry = logicalQueue.getOrNull(logicalIndex) ?: return false
         val currentItem = buildMediaItem(entry, requireUri = true)
-        if (generation != windowGeneration) return
+        if (generation != windowGeneration) return false
 
         val currentOnly = PlaybackWindowIdentity.currentOnly(logicalIndex)
         currentLogical = logicalIndex
@@ -429,7 +442,7 @@ class AuralisPlaybackEngine(
                 isLocalSource = false,
             )
             publishQueueState()
-            return
+            return false
         }
 
         playerListMutation = true
@@ -452,6 +465,7 @@ class AuralisPlaybackEngine(
                 generation = generation,
             )
         }
+        return true
     }
 
     private suspend fun fillWindowAround(
@@ -567,9 +581,10 @@ class AuralisPlaybackEngine(
         }
         val state = when {
             player.playerError != null -> PlaybackState.Failed(PlaybackError.EngineFailure("播放中途失败"))
+            !player.playWhenReady && player.currentMediaItem != null &&
+                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING) -> PlaybackState.Paused
             player.playbackState == Player.STATE_BUFFERING -> PlaybackState.Buffering
             player.isPlaying -> PlaybackState.Playing
-            player.playbackState == Player.STATE_READY && !player.playWhenReady -> PlaybackState.Paused
             player.playbackState == Player.STATE_IDLE -> PlaybackState.Idle
             else -> PlaybackState.Preparing
         }
@@ -584,6 +599,7 @@ class AuralisPlaybackEngine(
             playMode = playMode,
             volume = userVolume,
             isLocalSource = entry?.track?.let { isDownloaded(it) } ?: false,
+            activeMediaEntryId = player.currentMediaItem?.mediaId?.let(::QueueEntryId),
         )
     }
 
@@ -644,26 +660,37 @@ class AuralisPlaybackEngine(
         }
     }
 
-    private suspend fun advanceUser(force: Boolean = false) {
+    private suspend fun advanceUser(force: Boolean = false): PlaybackNavigationResult {
         val total = logicalQueue.size
-        if (total == 0) return
-        val target = PlaybackLogic.nextTarget(playMode, currentLogical, total, force) ?: return
+        if (total == 0) return PlaybackNavigationResult.NoTarget
+        val target = PlaybackLogic.nextTarget(playMode, currentLogical, total, force)
+            ?: return PlaybackNavigationResult.NoTarget
         if (target == currentLogical && playMode == PlayMode.RepeatOne) {
+            val entry = currentQueueEntry() ?: return PlaybackNavigationResult.NoTarget
             player.seekTo(0)
             player.play()
-            return
+            publishPlaybackState()
+            return PlaybackNavigationResult.Restarted(entry)
         }
-        if (target < 0) return
-        currentLogical = target
-        awaitPlayAt(target, 0L, seekMode = true)
+        return navigateTo(target)
     }
 
-    private suspend fun backUser() {
+    private suspend fun backUser(): PlaybackNavigationResult {
         val total = logicalQueue.size
-        if (total == 0) return
-        val target = PlaybackLogic.previousTarget(playMode, currentLogical, total) ?: return
+        if (total == 0) return PlaybackNavigationResult.NoTarget
+        val target = PlaybackLogic.previousTarget(playMode, currentLogical, total)
+            ?: return PlaybackNavigationResult.NoTarget
+        return navigateTo(target)
+    }
+
+    private suspend fun navigateTo(target: Int): PlaybackNavigationResult {
+        val entry = logicalQueue.getOrNull(target) ?: return PlaybackNavigationResult.NoTarget
         currentLogical = target
-        awaitPlayAt(target, 0L, seekMode = true)
+        if (awaitPlayAt(target, 0L, seekMode = true)) return PlaybackNavigationResult.Selected(entry)
+        val result = playbackState.value
+        return if (result.entry?.id == entry.id && result.state is PlaybackState.Failed) {
+            PlaybackNavigationResult.Failed
+        } else PlaybackNavigationResult.Superseded
     }
 
     private fun enterBuffering() {

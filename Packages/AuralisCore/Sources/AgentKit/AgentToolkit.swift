@@ -214,37 +214,20 @@ public struct AgentToolkit {
         case "playTrack":
             let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
             let localTrack = try? await catalog.getTrack(gid)
-            if localTrack != nil {
-                if await bridge.playTrack(globalID: gid) {
-                    let detail = allowsMetadata
-                        ? "\(localTrack!.title) · \(localTrack!.artistName)"
-                        : "已开始播放"
-                    return .ok(call, descriptor, "开始播放", .actionPreview(title: "播放", detail: detail))
-                }
-            }
-            // 本地目录尚未同步：走服务器在线流播回退（播放是流媒体，不需要先下载/同步）。
-            if await bridge.playServerTrack(globalID: gid) {
-                return .ok(call, descriptor, "开始播放（服务器在线流播）", .actionPreview(title: "播放", detail: "在线曲目"))
-            }
-            return .fail(call, descriptor, "未找到该歌曲：服务器上不存在该资源或暂时无法获取播放地址（可先用 server_search 在线确认歌名，确属缺失时再考虑 music_download 下载到服务器音乐库）")
+            let detail = allowsMetadata ? localTrack.map { "\($0.title) · \($0.artistName)" } ?? "在线曲目" : "已开始播放"
+            return mutationToolResult(call, descriptor, await bridge.playTrackWithReceipt(globalID: gid), payload: .actionPreview(title: "播放", detail: detail))
         case "playAlbum":
             let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
             let album = try? await catalog.getAlbum(gid)
-            guard await bridge.playAlbum(globalID: gid) else {
-                return .fail(call, descriptor, "未找到该专辑中的可播放歌曲")
-            }
             let detail = allowsMetadata
                 ? album.map { "\($0.title) · \($0.artistName)" } ?? "专辑"
                 : "已开始播放专辑"
-            return .ok(call, descriptor, "播放专辑", .actionPreview(title: "播放专辑", detail: detail))
+            return mutationToolResult(call, descriptor, await bridge.playAlbumWithReceipt(globalID: gid), payload: .actionPreview(title: "播放专辑", detail: detail))
         case "playPlaylist":
             let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
             let playlistName = (try? await catalog.getPlaylist(gid))??.0.name ?? "歌单"
-            guard await bridge.playPlaylist(globalID: gid) else {
-                return .fail(call, descriptor, "未找到该歌单中的可播放歌曲")
-            }
             let detail = allowsMetadata ? playlistName : "已开始播放歌单"
-            return .ok(call, descriptor, "播放歌单", .actionPreview(title: "播放歌单", detail: detail))
+            return mutationToolResult(call, descriptor, await bridge.playPlaylistWithReceipt(globalID: gid), payload: .actionPreview(title: "播放歌单", detail: detail))
         case "pause":
             return mutationToolResult(call, descriptor, await bridge.pause())
         case "resume":
@@ -1133,22 +1116,10 @@ public struct AgentToolkit {
             return .ok(call, descriptor, "当前无播放", .text("当前没有正在播放的歌曲"))
         case "playback_play_song":
             let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
-            // 1) 本地目录命中：直接播放（离线缓存优先）。
-            if (try? await catalog.getTrack(gid)) != nil, await bridge.playTrack(globalID: gid) {
-                return .ok(call, descriptor, "开始播放")
-            }
-            // 2) 本地未命中：服务器在线流播回退。播放是流媒体，服务器上有歌即可直接播，
-            //    不需要先同步（server_sync_start）也不需要下载。
-            if await bridge.playServerTrack(globalID: gid) {
-                return .ok(call, descriptor, "开始播放（服务器在线流播）")
-            }
-            return .fail(call, descriptor, "未找到该歌曲：服务器上不存在该资源或暂时无法获取播放地址（可先用 server_search 在线确认歌名，确属缺失时再考虑 music_download 下载到服务器音乐库）")
+            return mutationToolResult(call, descriptor, await bridge.playTrackWithReceipt(globalID: gid))
         case "playback_play_album":
             let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
-            guard await bridge.playAlbum(globalID: gid) else {
-                return .fail(call, descriptor, "未找到该专辑中的可播放歌曲")
-            }
-            return .ok(call, descriptor, "开始播放专辑")
+            return mutationToolResult(call, descriptor, await bridge.playAlbumWithReceipt(globalID: gid))
         case "playback_play_artist":
             let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverID: serverID)
             let summaries = try await catalog.tracksForArtist(gid)
@@ -1160,10 +1131,7 @@ public struct AgentToolkit {
             return mutationToolResult(call, descriptor, await bridge.playRandom(limit: limit))
         case "playback_play_playlist":
             let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
-            guard await bridge.playPlaylist(globalID: gid) else {
-                return .fail(call, descriptor, "未找到该歌单中的可播放歌曲")
-            }
-            return .ok(call, descriptor, "开始播放歌单")
+            return mutationToolResult(call, descriptor, await bridge.playPlaylistWithReceipt(globalID: gid))
         case "playback_pause":
             return mutationToolResult(call, descriptor, await bridge.pause())
         case "playback_resume":
@@ -1219,16 +1187,17 @@ public struct AgentToolkit {
                         call: call,
                         permission: descriptor.permission,
                         success: false,
-                        summary: "已追加 \(completed)/\(gids.count) 首；第 \(completed + 1) 首结果未知：\(result.summary)",
+                        summary: "已追加 \(completed)/\(gids.count) 首，第 \(completed + 1) 首\(result.state.statusText)：\(result.summary)",
                         // Earlier confirmed appends cannot be rolled back here;
                         // report partial mutation even if the failing bridge
                         // response itself was a deterministic failure.
-                        hasIndeterminateSideEffect: completed > 0 || result.state == .indeterminate
+                        hasIndeterminateSideEffect: completed > 0 || result.state == .indeterminate || result.state == .submitted,
+                        mutationReceipt: result.state
                     )
                 }
                 completed += 1
             }
-            return .ok(call, descriptor, "已确认追加 \(completed) 首到队列")
+            return mutationToolResult(call, descriptor, .confirmed("已确认追加 \(completed) 首到队列"))
         case "queue_play_next":
             let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
             return mutationToolResult(call, descriptor, await bridge.playNext(globalID: gid))
@@ -1379,21 +1348,20 @@ public struct AgentToolkit {
         return raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
-    private static func mutationToolResult(_ call: ToolCall, _ descriptor: ToolDescriptor, _ result: AgentMutationResult) -> ToolResult {
-        switch result.state {
-        case .confirmed:
-            return .ok(call, descriptor, result.summary)
-        case .failed:
-            return .fail(call, descriptor, result.summary)
-        case .indeterminate:
-            return ToolResult(
-                call: call,
-                permission: descriptor.permission,
-                success: false,
-                summary: "结果未知：\(result.summary)",
-                hasIndeterminateSideEffect: true
-            )
-        }
+    private static func mutationToolResult(
+        _ call: ToolCall, _ descriptor: ToolDescriptor, _ result: AgentMutationResult, payload: AgentMessage? = nil
+    ) -> ToolResult {
+        let unverified = result.state == .submitted || result.state == .indeterminate
+        return ToolResult(
+            call: call,
+            permission: descriptor.permission,
+            success: result.succeeded,
+            summary: unverified ? "\(result.state.statusText)：\(result.summary)" : result.summary,
+            payload: result.succeeded ? payload : nil,
+            presentationRole: result.succeeded ? descriptor.defaultPresentationRole : .none,
+            hasIndeterminateSideEffect: unverified || result.hasPartialSideEffect,
+            mutationReceipt: result.state
+        )
     }
 
     /// 语言匹配：支持「中文」「zh」「cmn」「Chinese」等常见写法，子串包含即可。
@@ -1738,13 +1706,13 @@ public struct AgentToolkit {
         bridge: AgentBridge,
         catalog: LocalCatalogStore
     ) async -> ToolResult {
-        guard let gid = await bridge.createPlaylist(name: name) else {
-            return .fail(call, descriptor, "创建歌单失败")
-        }
+        let (createdID, mutation) = await bridge.createPlaylistWithReceipt(name: name)
+        guard mutation.succeeded, let gid = createdID else { return mutationToolResult(call, descriptor, mutation) }
+        let verifiedName = mutation.verifiedPlaylist?.name ?? name
 
         let card = PlaylistCard(
             globalID: gid,
-            name: name,
+            name: verifiedName,
             trackCount: 0,
             isReadOnly: false
         )
@@ -1755,10 +1723,10 @@ public struct AgentToolkit {
 
         do {
             try await catalog.upsertPlaylist(
-                Playlist(
+                mutation.verifiedPlaylist ?? Playlist(
                     id: PlaylistID(rawValue: gid.remoteID),
                     serverID: gid.serverID,
-                    name: name,
+                    name: verifiedName,
                     trackIDs: []
                 ),
                 serverID: gid.serverID
@@ -1772,11 +1740,12 @@ public struct AgentToolkit {
                 call: call,
                 permission: descriptor.permission,
                 success: false,
-                summary: "服务器已创建歌单「\(name)」，但本地目录更新失败；禁止自动重复创建，请先同步并核验。",
+                summary: "服务器已创建歌单「\(verifiedName)」，但本地目录更新失败；禁止自动重复创建，请先同步并核验。",
                 payload: .playlistCards([card]),
                 facts: remoteFacts,
                 presentationRole: descriptor.defaultPresentationRole,
-                hasIndeterminateSideEffect: true
+                hasIndeterminateSideEffect: true,
+                mutationReceipt: .confirmed
             )
         }
 
@@ -1787,7 +1756,8 @@ public struct AgentToolkit {
             .playlistCards([card]),
             facts: remoteFacts.merging([
                 "playlist.created.verifiedLocalWriteThrough": "true",
-            ]) { _, newValue in newValue }
+            ]) { _, newValue in newValue },
+            mutationReceipt: .confirmed
         )
     }
 
@@ -1806,7 +1776,7 @@ public struct AgentToolkit {
             trackGIDs: trackGIDs
         )
         switch mutation.state {
-        case .failed, .indeterminate:
+        case .submitted, .failed, .indeterminate:
             return mutationToolResult(call, descriptor, mutation)
         case .confirmed:
             let remoteFacts = [
@@ -1815,35 +1785,26 @@ public struct AgentToolkit {
                 "playlist.add.count": "\(trackGIDs.count)",
             ]
             do {
-                guard let (playlist, _) = try await catalog.getPlaylist(playlistGID) else {
-                    throw AgentToolError.invalidEntityID("playlistID", playlistGID.description)
+                let updatedPlaylist: Playlist
+                if let verified = mutation.verifiedPlaylist {
+                    updatedPlaylist = verified
+                } else {
+                    guard var (existing, _) = try await catalog.getPlaylist(playlistGID) else {
+                        throw AgentToolError.invalidEntityID("playlistID", playlistGID.description)
+                    }
+                    existing.trackIDs.append(contentsOf: trackGIDs.map { TrackID(rawValue: $0.remoteID) })
+                    existing.modifiedAt = .now
+                    updatedPlaylist = existing
                 }
-                guard let existing = try await catalog.listPlaylists(serverID: playlistGID.serverID)
-                    .first(where: { $0.globalID == playlistGID })
-                else {
-                    throw AgentToolError.invalidEntityID("playlistID", playlistGID.description)
-                }
-
-                let updatedTrackGIDs = existing.trackIDs + trackGIDs
-                let updatedPlaylist = Playlist(
-                    id: playlist.id,
-                    serverID: playlist.serverID,
-                    name: playlist.name,
-                    trackIDs: updatedTrackGIDs.map { TrackID(rawValue: $0.remoteID) },
-                    comment: playlist.comment,
-                    modifiedAt: .now,
-                    isReadOnly: playlist.isReadOnly,
-                    validUntil: playlist.validUntil
-                )
                 try await catalog.upsertPlaylist(
                     updatedPlaylist,
                     serverID: playlistGID.serverID,
-                    isReadOnly: playlist.isReadOnly
+                    isReadOnly: updatedPlaylist.isReadOnly
                 )
 
                 let persisted = try await catalog.listPlaylists(serverID: playlistGID.serverID)
                     .first(where: { $0.globalID == playlistGID })
-                guard persisted?.trackIDs == updatedTrackGIDs else {
+                guard persisted?.trackIDs.map(\.remoteID) == updatedPlaylist.trackIDs.map(\.rawValue) else {
                     throw AgentToolError.invalidEntityID("playlistID", playlistGID.description)
                 }
             } catch {
@@ -1854,7 +1815,8 @@ public struct AgentToolkit {
                     summary: "服务器已确认歌曲加入歌单，但本地目录更新失败；禁止自动重复添加，请同步后核验。",
                     facts: remoteFacts,
                     presentationRole: descriptor.defaultPresentationRole,
-                    hasIndeterminateSideEffect: true
+                    hasIndeterminateSideEffect: true,
+                    mutationReceipt: .confirmed
                 )
             }
 
@@ -1864,7 +1826,8 @@ public struct AgentToolkit {
                 "已添加 \(trackGIDs.count) 首",
                 facts: remoteFacts.merging([
                     "playlist.add.verifiedLocalWriteThrough": "true",
-                ]) { _, newValue in newValue }
+                ]) { _, newValue in newValue },
+                mutationReceipt: .confirmed
             )
         }
     }
@@ -1907,7 +1870,8 @@ extension ToolResult {
         facts: [String: String] = [:],
         evidence: [AgentEvidence] = [],
         presentationRole: ToolPresentationRole? = nil,
-        trustLevel: AIContentTrustLevel = .trustedTool
+        trustLevel: AIContentTrustLevel = .trustedTool,
+        mutationReceipt: AgentMutationResult.State? = nil
     ) -> ToolResult {
         ToolResult(
             call: call,
@@ -1918,7 +1882,8 @@ extension ToolResult {
             facts: facts,
             evidence: evidence,
             presentationRole: presentationRole ?? descriptor.defaultPresentationRole,
-            trustLevel: trustLevel
+            trustLevel: trustLevel,
+            mutationReceipt: mutationReceipt
         )
     }
 

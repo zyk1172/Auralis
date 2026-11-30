@@ -49,6 +49,9 @@
     <string name="assistant_err_config_incomplete">Model interface is not fully configured: fill in the API address/model under Settings → AI Assistant.</string>
     <string name="assistant_err_no_permission">No permission to send; this attempt was cancelled.</string>
     <string name="assistant_err_request_failed">AI request failed</string>
+    <string name="assistant_unable_to_complete">This request could not be completed. %1$s</string>
+    <string name="assistant_stopped">The current request was stopped.</string>
+    <string name="assistant_index_in_settings">Manage background tag classification in Settings.</string>
     <string name="assistant_undo_failed">Undo failed: %1$s</string>
     <string name="assistant_provider_error_auth">Authentication failed</string>
     <string name="assistant_provider_error_routing">Model or upstream routing issue</string>

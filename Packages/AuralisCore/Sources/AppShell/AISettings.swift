@@ -381,7 +381,8 @@ struct AIConnectionSettings: Sendable {
 
     func makeProvider(
         credentialVault: any CredentialVault = KeychainCredentialVault(),
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        timeout: TimeInterval = Self.defaultTimeout
     ) -> (any AIProvider)? {
         guard isComplete,
               let url = normalizedBaseURL()
@@ -395,7 +396,7 @@ struct AIConnectionSettings: Sendable {
             maxTokens: maxOutputTokens,
             maxContextTokens: maxContextTokens,
             hasKnownContextWindow: hasKnownContextWindow,
-            timeout: Self.defaultTimeout,
+            timeout: timeout,
             // Protocol declaration owns production capability. A probe can
             // override it only after an explicit `stream` rejection; transient
             // EOF/timeout/5xx are persisted as `.degraded` health telemetry.

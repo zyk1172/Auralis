@@ -12,6 +12,14 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 
+sealed interface PlaybackNavigationResult {
+    data class Selected(val entry: QueueEntry) : PlaybackNavigationResult
+    data class Restarted(val entry: QueueEntry) : PlaybackNavigationResult
+    data object NoTarget : PlaybackNavigationResult
+    data object Failed : PlaybackNavigationResult
+    data object Superseded : PlaybackNavigationResult
+}
+
 interface PlaybackController {
     val playback: StateFlow<PlaybackSnapshot>
     val queue: StateFlow<QueueSnapshot>
@@ -22,9 +30,12 @@ interface PlaybackController {
     suspend fun playAtLogicalIndex(index: Int)
     fun togglePlayPause()
     fun pause()
+    suspend fun resume()
     fun seekTo(positionMs: Long)
     fun next()
     fun previous()
+    suspend fun navigateForward(): PlaybackNavigationResult
+    suspend fun navigateBackward(): PlaybackNavigationResult
     fun cyclePlayMode()
     fun setPlayMode(mode: PlayMode)
     fun setSpeed(speed: Float)
@@ -35,6 +46,7 @@ interface PlaybackController {
 
     fun insertNext(entries: List<QueueEntry>)
     fun appendToQueue(entries: List<QueueEntry>)
+    suspend fun logicalQueueSnapshot(): List<QueueEntry>
 
     /** Remove only occurrences after the current item; current playback remains untouched. */
     fun clearUpcoming()
@@ -98,9 +110,12 @@ private class EnginePlaybackController(
     override suspend fun playAtLogicalIndex(index: Int) = requireEngine().playAtLogicalIndex(index)
     override fun togglePlayPause() = requireEngine().togglePlayPause()
     override fun pause() = requireEngine().pause()
+    override suspend fun resume() = requireEngine().resume()
     override fun seekTo(positionMs: Long) = requireEngine().seekTo(positionMs)
     override fun next() = requireEngine().next()
     override fun previous() = requireEngine().previous()
+    override suspend fun navigateForward() = requireEngine().navigateForward()
+    override suspend fun navigateBackward() = requireEngine().navigateBackward()
     override fun cyclePlayMode() = requireEngine().cyclePlayMode()
     override fun setPlayMode(mode: PlayMode) = requireEngine().setPlayMode(mode)
     override fun setSpeed(speed: Float) = requireEngine().setSpeed(speed)
@@ -112,6 +127,7 @@ private class EnginePlaybackController(
         requireEngine().moveOccurrence(entryId, toLogicalIndex)
     override fun insertNext(entries: List<QueueEntry>) = requireEngine().insertNext(entries)
     override fun appendToQueue(entries: List<QueueEntry>) = requireEngine().appendToQueue(entries)
+    override suspend fun logicalQueueSnapshot() = requireEngine().logicalQueueSnapshot()
     override fun clearUpcoming() = requireEngine().clearUpcoming()
     override fun clearQueue() = requireEngine().clearQueue()
 
