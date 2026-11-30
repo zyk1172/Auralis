@@ -229,6 +229,8 @@ public protocol ServerConnecting: Sendable {
     func deletePlaylist(serverID: ServerID, playlistID: PlaylistID) async -> Bool
     /// 拉取歌单内的曲目（getPlaylist 单数端点，含完整 entry）；失败时抛出。
     func fetchPlaylistTracks(serverID: ServerID, playlistID: PlaylistID) async throws -> [Track]
+    /// Direct getPlaylist read-back, with ordered IDs. Only a confirmed missing playlist returns nil.
+    func fetchPlaylistSnapshot(serverID: ServerID, playlistID: PlaylistID) async throws -> Playlist?
 
     // MARK: 标注
 
@@ -326,6 +328,9 @@ public extension ServerConnecting {
     func replacePlaylistTracks(serverID: ServerID, playlistID: PlaylistID, trackIDs: [TrackID]) async -> Bool { false }
     func deletePlaylist(serverID: ServerID, playlistID: PlaylistID) async -> Bool { false }
     func fetchPlaylistTracks(serverID: ServerID, playlistID: PlaylistID) async throws -> [Track] { [] }
+    func fetchPlaylistSnapshot(serverID: ServerID, playlistID: PlaylistID) async throws -> Playlist? {
+        throw ServerConnectionError.serverUnavailable
+    }
 
     func setAlbumFavorite(serverID: ServerID, albumID: AlbumID, isFavorite: Bool) async -> Bool { false }
     func setArtistFavorite(serverID: ServerID, artistID: ArtistID, isFavorite: Bool) async -> Bool { false }

@@ -9,14 +9,24 @@ public final class ToolExecutionLease: @unchecked Sendable {
     public let runID: UUID
     public let sessionID: UUID
     public let generation: UInt64
+    private let parent: ToolExecutionLease?
 
     private let lock = NSLock()
     private var revoked = false
 
-    public init(runID: UUID, sessionID: UUID, generation: UInt64) {
+    public convenience init(runID: UUID, sessionID: UUID, generation: UInt64) {
+        self.init(runID: runID, sessionID: sessionID, generation: generation, parent: nil)
+    }
+
+    private init(runID: UUID, sessionID: UUID, generation: UInt64, parent: ToolExecutionLease?) {
         self.runID = runID
         self.sessionID = sessionID
         self.generation = generation
+        self.parent = parent
+    }
+
+    func scopedToCall() -> ToolExecutionLease {
+        ToolExecutionLease(runID: runID, sessionID: sessionID, generation: generation, parent: self)
     }
 
     /// A fail-closed lease for compatibility callers that did not receive
@@ -38,8 +48,9 @@ public final class ToolExecutionLease: @unchecked Sendable {
     /// deliberately contains no suspension between the check and the sink.
     public var isValidSnapshot: Bool {
         lock.lock()
-        defer { lock.unlock() }
-        return !revoked
+        let valid = !revoked
+        lock.unlock()
+        return valid && (parent?.isValidSnapshot ?? true)
     }
 
     public func isValid() async -> Bool { isValidSnapshot }
@@ -50,6 +61,12 @@ public final class ToolExecutionLease: @unchecked Sendable {
 /// sinks use this task-local value for their final pre-commit check.
 public enum ToolExecutionContext {
     @TaskLocal public static var lease: ToolExecutionLease?
+    @TaskLocal package static var onMutationSubmitted: (@Sendable (AgentMutationResult) async -> Void)?
+
+    package static func reportSubmission(_ summary: String) async {
+        guard permitsMutationCommit, !Task.isCancelled else { return }
+        await onMutationSubmitted?(.submitted(summary))
+    }
 
     /// Calls outside the Agent tool runtime (normal UI actions and legacy
     /// compatibility tests) have no lease and keep their existing behavior.

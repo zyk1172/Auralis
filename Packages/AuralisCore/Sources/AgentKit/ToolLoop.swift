@@ -12,14 +12,15 @@ import LocalCatalog
 /// （通常是不可逆高风险操作，如删除歌单、清空记忆、删除技能）需要一次用户批准。
 /// 硬性约束：每一轮模型请求和每一次工具执行都有独立超时；支持取消与防循环。
 /// 单工具超时/失败回灌结构化结果让模型换策略继续，不终止整项任务；
-/// 不设正常任务累计工具调用上限；noProgress / repeatedToolPattern 只做诊断统计。
+/// 真实工具结果推动任务。没有新结果时尝试其它路径，连续停滞时给出可核对的答复。
 public struct ToolLoop {
     /// 单个工具调用的全局等待上限。具体工具可以声明更短的执行档位；
     /// 超时会形成结构化失败结果回灌给 Agent，由它改走其它路径，而不是结束整项任务。
-    public static let toolExecutionTimeout: TimeInterval = 6 * 60
-    /// 模型每一轮的总响应上限。达到 360 秒后先触发一次换路径恢复，
-    /// 不把单轮超时直接等同于整段对话失败。
+    public static let toolExecutionTimeout: TimeInterval = 10 * 60
+    /// 各类模型事件独立计时。一次完整任务没有累计墙钟截止时间。
     public static let roundTimeout: TimeInterval = 6 * 60
+    public static let extendedRoundTimeout: TimeInterval = 10 * 60
+    private static let recoveryTimeout: TimeInterval = 3 * 60
 
     public struct Context: Sendable {
         public let serverID: ServerID?
@@ -179,6 +180,7 @@ public struct ToolLoop {
         var continuations: [AIProviderContinuation] = []
         /// 本轮的统一终止语义；默认正常完成。
         var termination: AIStreamTermination = .completed
+        var allowsTextActions = true
     }
 
     /// Internal loop representation. Native provider calls stay structured all
@@ -262,10 +264,6 @@ public struct ToolLoop {
         }
     }
 
-    private static func parallelResultKey(for call: LoopToolCall, index: Int) -> String {
-        call.id ?? "parallel-\(index)"
-    }
-
     private enum ToolArgumentParseResult {
         case success([String: AIJSONValue])
         case malformed(rawLength: Int)
@@ -277,6 +275,86 @@ public struct ToolLoop {
     private struct ToolSearchExpansionResult {
         let discoveredEntries: [ToolCatalogEntry]
         let addedEntries: [ToolCatalogEntry]
+    }
+
+    private struct ToolObservations {
+        static let alternatePath = "这一步没有取得新结果，正在尝试其它可用工具或方法。"
+        static let recoveryInstruction = "上一步未取得新结果。请跳过已失败或已完成的同一调用，尝试不同的可用工具或查询方式。没有可用工具或可靠替代路径时，直接说明无法执行和原因。"
+
+        private var evidence = Set<String>()
+        private var stalledRounds = 0
+        private(set) var lastFailure: String?
+        private(set) var latestRead: String?
+        private(set) var confirmedWrites: [String] = []
+        private var receiptFailures: [String: String] = [:]
+        private var hasMutationReceipt = false
+        private(set) var unverifiedWrite = false
+        private(set) var failedCalls = Set<String>()
+
+        mutating func noteFailure(_ description: String, signature: String? = nil, unverified: Bool = false) {
+            lastFailure = description
+            unverifiedWrite = unverifiedWrite || unverified
+            if let signature { failedCalls.insert(signature) }
+        }
+
+        mutating func note(_ result: ToolResult, descriptor: ToolDescriptor, signature: String) -> Bool {
+            if result.mutationReceipt != nil, descriptor.permission != .readOnly {
+                hasMutationReceipt = true
+                receiptFailures[signature] = result.success ? nil : result.summary
+            }
+            guard result.success else {
+                noteFailure(result.summary, signature: signature, unverified: result.hasIndeterminateSideEffect)
+                return false
+            }
+            if descriptor.permission != .readOnly {
+                confirmedWrites.append(result.summary)
+                failedCalls.removeAll()
+                return true
+            }
+            guard descriptor.name != "tool_search" else { return false }
+
+            let key = descriptor.name
+            let identities = ToolLoop.searchEvidenceIDs(from: result.payload)
+            if let identities {
+                var found = false
+                for id in identities where evidence.insert("\(key):\(id)").inserted {
+                    found = true
+                }
+                if found { latestRead = result.summary }
+                return found
+            }
+            let summary = result.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !summary.isEmpty, evidence.insert("\(key):\(summary)").inserted else { return false }
+            latestRead = summary
+            return true
+        }
+
+        mutating func finishRound(advanced: Bool) -> Int {
+            stalledRounds = advanced ? 0 : stalledRounds + 1
+            return stalledRounds
+        }
+
+        func stoppedReply(reason: String) -> String {
+            var lines: [String] = []
+            if !confirmedWrites.isEmpty {
+                lines.append("已确认的操作：\(confirmedWrites.joined(separator: "、"))。")
+            } else if let latestRead, !latestRead.isEmpty {
+                lines.append("已有查询结果：\(latestRead)")
+            }
+            if unverifiedWrite {
+                lines.append("有写操作的实际结果尚无法确认，请先查询核验。")
+            }
+            lines.append("无法完成本次请求。\(reason)")
+            return lines.joined(separator: "\n")
+        }
+
+        func mutationReply() -> String? {
+            guard hasMutationReceipt else { return nil }
+            var lines = confirmedWrites
+            if let latestRead { lines.append(latestRead) }
+            lines.append(contentsOf: receiptFailures.sorted { $0.key < $1.key }.map(\.value))
+            return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        }
     }
 
     /// 执行一次用户请求。
@@ -405,6 +483,35 @@ public struct ToolLoop {
             executionLineage: executionLineage
         )
         let providerName = provider.map { String(describing: type(of: $0)) }
+        if (provider == nil || provider?.capabilities.toolMode == AIProviderToolMode.none),
+           initialTaskState == nil,
+           let toolName = directPlaybackTool(for: userText),
+           let tool = descriptor(named: toolName, in: availableToolDescriptors),
+           !tool.requiresExplicitUserApproval {
+            await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "模型工具不可用，正在使用本地播放器。")]))
+            let outcome = await runDirectTool(
+                descriptor: tool,
+                arguments: [:],
+                providerCapabilities: nil,
+                bridge: bridge,
+                catalog: catalog,
+                context: context,
+                systemService: systemService,
+                externalMusicService: externalMusicService,
+                webService: webService,
+                authorizationContext: resolvedAuthorization,
+                runID: runID,
+                executionLease: resolvedExecutionLease,
+                toolTimeout: toolTimeout,
+                emit: emit,
+                progress: progress,
+                log: log
+            )
+            if case let .failed(reason) = outcome {
+                await emit(AgentChatMessage(role: .assistant, messages: [.error("本地播放器未能完成操作。\(reason)")]))
+            }
+            return
+        }
         // High-confidence, read-only collection/status queries are complete
         // local requests. Execute the canonical descriptor once and return;
         // neither provider planning nor tool_search is needed for these
@@ -416,7 +523,7 @@ public struct ToolLoop {
            initialTaskState == nil,
            !requestSemantics.isMusicAppreciation,
            let directDescriptor = descriptor(named: directReadCapability.toolName, in: availableToolDescriptors) {
-            let directOutcome = await runDirectReadFastPath(
+            let directOutcome = await runDirectTool(
                 descriptor: directDescriptor,
                 arguments: directReadCapability.arguments,
                 providerCapabilities: provider?.capabilities,
@@ -570,6 +677,7 @@ public struct ToolLoop {
                     initialCustomToolRevision: customSnapshot.revision,
                     intent: resolvedIntent,
                     policy: resolvedPolicy,
+                    convergencePolicy: convergencePolicy ?? resolvedPolicy.convergence,
                     initialTaskState: initialTaskState,
                     sideEffectAuthorization: resolvedAuthorization,
                     enabledFixedSkills: enabledFixedSkills,
@@ -584,12 +692,9 @@ public struct ToolLoop {
                 )
             }
         } else {
-            // AI Provider 不可用：AI Assistant 是智能层，不降级为关键词规则伪 Agent。
-            // 普通聊天 / 复杂音乐任务 / 推荐 / 鉴赏 / 歌单构建一律明确不可用；
-            // 播放器 UI、搜索页、歌单页、队列页等系统命令入口不受影响。
             await emit(AgentChatMessage(
                 role: .assistant,
-                messages: [.error("AI 服务未配置或暂时不可用；本次 AI 任务无法执行。播放器、搜索、歌单、队列等 App 内普通功能仍可正常使用，但不会改写为本地关键词规则或随机推荐。请先配置可用的 AI Provider。")]
+                messages: [.error("AI 服务未配置或暂时不可用。本次请求没有可直接执行的本地工具，无法完成。")]
             ))
         }
     }
@@ -598,13 +703,25 @@ public struct ToolLoop {
     /// intentionally separate from `runGenericChat`: the latter is a model
     /// conversation loop and cannot guarantee that a simple request results
     /// in exactly one target tool call.
-    private enum DirectReadFastPathOutcome: Sendable {
+    private enum DirectToolOutcome: Sendable {
         case completed
         case cancelled
         case failed(String)
     }
 
-    private static func runDirectReadFastPath(
+    /// Exact, argument-free player commands can run without sending a model request.
+    package static func directPlaybackTool(for userText: String) -> String? {
+        let command = userText.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "。！!.")))
+        switch command {
+        case "暂停", "暂停播放", "请暂停", "请暂停播放", "pause", "pause playback": return "playback_pause"
+        case "继续播放", "请继续播放", "resume", "resume playback": return "playback_resume"
+        case "下一首", "播放下一首", "请播放下一首", "next track", "next song": return "playback_next"
+        case "上一首", "播放上一首", "请播放上一首", "previous track", "previous song": return "playback_previous"
+        default: return nil
+        }
+    }
+
+    private static func runDirectTool(
         descriptor: ToolDescriptor,
         arguments: [String: AIJSONValue],
         providerCapabilities: ModelCapabilities?,
@@ -619,15 +736,19 @@ public struct ToolLoop {
         executionLease: ToolExecutionLease,
         toolTimeout: TimeInterval,
         emit: @escaping @Sendable (AgentChatMessage) async -> Void,
-        progress: @escaping @Sendable (AgentProgress) async -> Void
-    ) async -> DirectReadFastPathOutcome {
+        progress: @escaping @Sendable (AgentProgress) async -> Void,
+        log: @escaping @Sendable (AgentActionRecord) async -> Void = { _ in }
+    ) async -> DirectToolOutcome {
         let call = ToolCall(name: descriptor.name, arguments: arguments)
-        await progress(AgentProgress(toolSteps: 1, currentStep: "读取 \(descriptor.summary)"))
+        await progress(AgentProgress(toolSteps: 1, currentStep: descriptor.summary))
+        await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "正在执行\(descriptor.summary)…")]))
 
         let result: ToolResult
+        let callLease = executionLease.scopedToCall()
         do {
             result = try await withTimeout(
-                effectiveToolTimeout(descriptor, requested: toolTimeout)
+                effectiveToolTimeout(descriptor, requested: toolTimeout),
+                onInterruption: { callLease.revoke() }
             ) {
                 await ToolRuntime.executeMeasured(
                     call,
@@ -641,24 +762,33 @@ public struct ToolLoop {
                     providerCapabilities: providerCapabilities,
                     webService: webService,
                     authorizationContext: authorizationContext,
-                    executionLease: executionLease,
+                    executionLease: callLease,
                     resourceLeaseRegistry: context.mutationResourceLeaseRegistry,
                     recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
                     customToolRegistry: context.customToolRegistry,
                     availableToolDescriptors: [descriptor],
                     runID: runID,
-                    callID: "direct-\(runID.uuidString)"
+                    callID: "direct-\(runID.uuidString)",
+                    onMutationSubmitted: { receipt in
+                        await emit(.init(role: .assistant, messages: [.toolProgress(step: receipt.summary)]))
+                    }
                 )
             }
         } catch is CancellationError {
             await emit(AgentChatMessage(role: .assistant, messages: [.text("已取消。")]))
             return .cancelled
         } catch {
-            return .failed("读取 \(descriptor.summary) 失败：\(errorText(error))")
+            if descriptor.permission != .readOnly, error is AgentRunnerError {
+                return .failed("\(descriptor.summary)超出工具等待上限，结果尚无法确认。")
+            }
+            return .failed("\(descriptor.summary)失败：\(errorText(error))")
         }
 
         guard result.success else {
-            return .failed("读取 \(descriptor.summary) 失败：\(result.summary)")
+            return .failed(result.summary)
+        }
+        if descriptor.permission != .readOnly {
+            await log(AgentActionRecord(toolName: descriptor.name, permission: descriptor.permission, summary: result.summary))
         }
 
         var messages: [AgentMessage] = []
@@ -673,9 +803,10 @@ public struct ToolLoop {
         } else if !result.summary.isEmpty {
             messages.append(.text(result.summary))
         }
-        if !messages.isEmpty {
-            await emit(AgentChatMessage(role: .assistant, messages: messages))
+        if messages.isEmpty {
+            messages.append(.text("\(descriptor.summary)已执行。"))
         }
+        await emit(AgentChatMessage(role: .assistant, messages: messages))
         return .completed
     }
 
@@ -767,6 +898,14 @@ public struct ToolLoop {
         if provider.capabilities.toolMode == .none {
             selectedTools = []
         }
+        let requiresToolEvidence = plan.semantics.domain != .conversation &&
+            (plan.semantics.isReadOnly || plan.semantics.domain == .recommendation)
+        if requiresToolEvidence, selectedTools.isEmpty {
+            await emit(AgentChatMessage(role: .assistant, messages: [.error(
+                "当前模型接口无法调用 Auralis 查询工具。本次请求没有可用的本地替代路径，无法执行。"
+            )]))
+            return
+        }
         // 普通聊天保留行为计数供 diagnostics；这些计数不作为 convergence 终止条件。
         var convergence = AgentConvergenceTracker()
         var toolChoice: AIToolChoice? = nativeMode && provider.capabilities.supportsToolChoice ? .auto : nil
@@ -805,12 +944,8 @@ public struct ToolLoop {
         // A one-time, Runtime-owned read-only expansion is a recovery from a
         // thin first schema window, not a substitute for model planning.
         var didAutomaticToolExpansion = false
-        // 单轮 Provider 达到等待上限时允许一次协议不变的恢复轮：把超时作为
-        // 明确观察结果回灌，让模型选择更短/不同的工具路径，避免直接结束对话。
-        var didRecoverProviderTimeout = false
-        // Search evidence is tracked per capability for diagnostics. The
-        // streak does not remove a tool or stop ordinary model planning.
-        var searchEvidenceByTool: [String: Set<String>] = [:]
+        var observations = ToolObservations()
+        var hasHostedEvidence = false
         // Generic chat has no task completion evaluator, but read-only music
         // results still need the same buffered UI presentation contract as
         // deterministic tasks: collect cards during tool turns and emit them
@@ -898,38 +1033,30 @@ public struct ToolLoop {
                 outcome = try await streamWithFallback(
                     provider: provider,
                     request: request,
-                    timeout: roundTimeout,
+                    timeout: modelTimeout(for: request),
                     onAnswerDelta: { delta in
-                        await emitStreamingDelta(delta, emit: emit)
+                        if !requiresToolEvidence { await emitStreamingDelta(delta, emit: emit) }
                     },
                     onReasoningDelta: { delta in
                         await emitStreamingReasoningDelta(delta, emit: emit)
+                    },
+                    onRecovery: { message in
+                        await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: message)]))
                     }
                 )
             } catch is CancellationError {
                 await emit(AgentChatMessage(role: .assistant, messages: [.text("已取消。")]))
                 return
             } catch {
-                if error is AgentRunnerError, !didRecoverProviderTimeout {
-                    didRecoverProviderTimeout = true
-                    let recovery = "AI 回答等待已达到 360 秒上限；上一条路径已停止，正在让 Agent 改用更短或不同的可用路径继续。"
-                    await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: recovery)]))
-                    conversation.append(AIMessage(
-                        role: .user,
-                        content: "系统恢复：上一轮模型请求达到 360 秒等待上限。不要重复同一路径；优先使用已有本地/只读工具或更短的规划完成原请求，并明确报告每一步结果。"
-                    ))
-                    continue
-                }
-                // 非超时 Provider 故障不擅自改协议；已经做过一次超时恢复后仍失败，
-                // 才把明确结果交给用户，避免无限重试。
-                await emit(AgentChatMessage(role: .assistant, messages: [.error("AI Provider 请求失败：\(errorText(error))")]))
+                let reply = observations.stoppedReply(reason: "模型服务未能继续处理：\(errorText(error))")
+                await emit(AgentChatMessage(role: .assistant, messages: [.error(reply)]))
                 return
             }
-            didRecoverProviderTimeout = false
 
             if !outcome.webCitations.isEmpty {
                 let sources = webSources(from: outcome.webCitations)
                 if !sources.isEmpty {
+                    hasHostedEvidence = true
                     await registerWebSources(sources, webService: webService, runID: runID)
                     await emit(AgentChatMessage(role: .assistant, messages: [.webSources(sources)]))
                 }
@@ -939,11 +1066,14 @@ public struct ToolLoop {
             let nativeCalls = nativeMode ? outcome.toolCalls : []
             // Native requests only accept provider-native tool calls. ACTION is
             // decoded exclusively when the request started in textual mode.
-            let textActions = !nativeMode && nativeCalls.isEmpty ? parseActions(from: streamedText) : []
+            let textActions = !nativeMode && nativeCalls.isEmpty && outcome.allowsTextActions && outcome.termination.kind != .refused
+                ? parseActions(from: streamedText) : []
             if nativeCalls.isEmpty, textActions.isEmpty {
                 let answer = streamedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !didAutomaticToolExpansion,
-                   shouldAutomaticallyExpandToolSurface(
+                let needsEvidence = requiresToolEvidence && observations.latestRead == nil && !hasHostedEvidence
+                if !didAutomaticToolExpansion, provider.capabilities.toolMode != .none,
+                   outcome.termination.kind != .refused,
+                   needsEvidence || shouldAutomaticallyExpandToolSurface(
                        answer: answer,
                        plan: plan,
                        current: selectedTools,
@@ -956,24 +1086,30 @@ public struct ToolLoop {
                         current: &selectedTools
                     )
                     didAutomaticToolExpansion = true
-                    if !added.isEmpty {
-                        conversation.append(AIMessage(role: .assistant, content: answer))
+                    if !added.isEmpty || (needsEvidence && observations.lastFailure == nil && !selectedTools.isEmpty) {
+                        if !answer.isEmpty { conversation.append(AIMessage(role: .assistant, content: answer)) }
+                        let instruction = added.isEmpty
+                            ? "这项请求需要真实结果。调用相关工具或使用 tool_search 查找替代方法。没有工具或替代方法时，明确说明无法执行。"
+                            : "Runtime 已为本轮补充只读工具：\(added.map(\.name).joined(separator: ", "))。请使用合适的工具并根据真实结果回答。"
+                        await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: ToolObservations.alternatePath)]))
                         conversation.append(AIMessage(
                             role: .user,
-                            content: "Runtime 已为本轮补充只读工具 schema：\(added.map(\.name).joined(separator: ", "))。请基于完整工具目录判断是否调用它们；若已有足够证据可直接回答。"
+                            content: instruction
                         ))
                         continue
                     }
                 }
-                if answer.isEmpty {
-                    await emit(AgentChatMessage(role: .assistant, messages: [.error("AI Provider 返回了空回答。")]))
+                let receiptReply = observations.mutationReply()
+                if (needsEvidence && outcome.termination.kind != .refused) || observations.unverifiedWrite || (answer.isEmpty && receiptReply == nil) {
+                    let reason = observations.lastFailure ?? (needsEvidence ? "没有取得相关工具的真实结果。" : "模型没有返回可用的回答。")
+                    await emit(AgentChatMessage(role: .assistant, messages: [.error(observations.stoppedReply(reason: reason))]))
                 } else {
                     presentation.applySearchFallback()
                     var messages: [AgentMessage] = []
                     if let finalMessage = presentation.finalMessage() {
                         messages.append(finalMessage)
                     }
-                    messages.append(.text(answer))
+                    messages.append(.text(receiptReply ?? answer))
                     await emit(AgentChatMessage(role: .assistant, messages: messages))
                 }
                 return
@@ -1027,9 +1163,12 @@ public struct ToolLoop {
                 }
             }
 
-            var parallelResultsByID: [String: ToolResult] = [:]
+            let signatures = calls.map { confirmationSignature(name: $0.name, args: $0.stringArguments) }
+            var parallelResults: [ToolResult]?
             let parallelEligible = provider.capabilities.supportsParallelTools
                 && calls.count > 1
+                && Set(signatures).count == calls.count
+                && signatures.allSatisfy { cachedReadResults[$0] == nil && !observations.failedCalls.contains($0) }
                 && calls.allSatisfy { call in
                     guard !call.malformedArguments,
                           Self.isModelToolCallAdmitted(call, admission: roundAdmission),
@@ -1041,6 +1180,7 @@ public struct ToolLoop {
                         && !descriptor.requiresExplicitUserApproval
                 }
             if parallelEligible {
+                await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "正在并行查询 \(calls.count) 项结果…")]))
                 let executorContext = ToolExecutorContext(
                     bridge: bridge,
                     catalog: catalog,
@@ -1067,20 +1207,23 @@ public struct ToolLoop {
                         ? structuredToolCall(name: call.name, legacyArguments: call.stringArguments)
                         : ToolCall(name: call.name, arguments: call.arguments)
                 }
-                let parallelResults = await ToolRuntime.executeReadOnlyParallel(
+                parallelResults = await ToolRuntime.executeReadOnlyParallel(
                     structuredCalls,
                     context: executorContext,
                     providerAllowsParallel: true,
-                    runID: runID
+                    runID: runID,
+                    toolTimeout: toolTimeout
                 )
-                for (index, call) in calls.enumerated() {
-                    parallelResultsByID[parallelResultKey(for: call, index: index)] = parallelResults[index]
-                }
             }
 
             var resultMessages: [AIMessage] = []
             var successfulDirectReadResult: ToolResult?
+            var advanced = false
             for (index, call) in calls.enumerated() {
+                if Task.isCancelled {
+                    await emit(AgentChatMessage(role: .assistant, messages: [.text("已取消。")]))
+                    return
+                }
                 toolSteps += 1
                 convergence.recordTotalCall()
                 // tool_search 计数在调用层记录：缓存命中/幂等拦截也不漏计，
@@ -1088,24 +1231,26 @@ public struct ToolLoop {
                 if call.name == "tool_search" {
                     convergence.recordToolSearch()
                 }
-                await progress(AgentProgress(toolSteps: toolSteps, currentStep: "执行 \(call.name)"))
-                guard Self.isModelToolCallAdmitted(call, admission: roundAdmission) else {
+                guard let descriptor = Self.descriptor(for: call, in: availableToolDescriptors) else {
+                    observations.noteFailure("当前没有模型请求的工具。")
                     resultMessages.append(toolResultMessage(
                         callID: call.id,
-                        content: "（工具执行结果）\(call.name)：未执行 - 该工具尚未加载到本轮工具 schema。如确实需要此能力，请先使用 tool_search 发现并加载。",
+                        content: "（工具执行结果）\(call.name)：工具不存在。请通过 tool_search 查找不同的可用工具。",
                         native: nativeMode
                     ))
                     continue
                 }
-                guard let descriptor = Self.descriptor(for: call, in: availableToolDescriptors) else {
+                guard Self.isModelToolCallAdmitted(call, admission: roundAdmission) else {
+                    observations.noteFailure("所需工具尚未加载。")
                     resultMessages.append(toolResultMessage(
                         callID: call.id,
-                        content: "（工具执行结果）\(call.name)：失败 - 未知工具。请先使用 tool_search 发现可用的 canonical 工具。",
+                        content: "（工具执行结果）\(call.name)：工具尚未加载，请先调用 tool_search。",
                         native: nativeMode
                     ))
                     continue
                 }
                 if call.malformedArguments {
+                    observations.noteFailure("模型生成的工具参数无效。")
                     convergence.recordMalformedCall()
                     if let stopReason = convergence.stopReason(under: convergencePolicy) {
                         await emit(AgentChatMessage(role: .assistant, messages: [.error(stopReason.userMessage)]))
@@ -1120,7 +1265,7 @@ public struct ToolLoop {
                 }
                 // malformed streak 只对“真正连续”的畸形调用生效。
                 convergence.recordValidCall()
-                let signature = confirmationSignature(name: call.name, args: call.stringArguments)
+                let signature = signatures[index]
                 if convergence.exhaustedSearchTools.contains(call.name) {
                     resultMessages.append(toolResultMessage(
                         callID: call.id,
@@ -1161,9 +1306,21 @@ public struct ToolLoop {
                         continue
                     }
                 }
+                if observations.failedCalls.contains(signature) {
+                    resultMessages.append(toolResultMessage(
+                        callID: call.id,
+                        content: "同一调用已经失败，请根据已有结果改用其它工具或方法。",
+                        native: nativeMode
+                    ))
+                    continue
+                }
                 let executableCall = call.usesTextProtocol
                     ? structuredToolCall(name: call.name, legacyArguments: call.stringArguments)
                     : ToolCall(name: call.name, arguments: call.arguments)
+                await progress(AgentProgress(toolSteps: toolSteps, currentStep: "执行 \(descriptor.summary)"))
+                if !parallelEligible {
+                    await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "正在执行\(descriptor.summary)…")]))
+                }
 
                 if descriptor.requiresExplicitUserApproval {
                     let pending = await Self.pendingConfirmation(
@@ -1177,6 +1334,7 @@ public struct ToolLoop {
                     )
                     await emit(AgentChatMessage(role: .assistant, messages: [.confirmation(pending)]))
                     guard await confirm(pending) else {
+                        observations.noteFailure("该操作未获得用户确认。", signature: signature)
                         let text = "（工具执行结果）\(call.name)：失败 - 用户未批准该操作。"
                         resultMessages.append(toolResultMessage(callID: call.id, content: text, native: nativeMode))
                         continue
@@ -1186,32 +1344,36 @@ public struct ToolLoop {
                 let effectiveToolTimeout = Self.effectiveToolTimeout(descriptor, requested: toolTimeout)
                 let descriptorsForExecution = availableToolDescriptors
                 let result: ToolResult
+                let callLease = executionLease.scopedToCall()
                 do {
-                    result = if let parallelResult = parallelResultsByID[parallelResultKey(for: call, index: index)] {
+                    result = if let parallelResult = parallelResults?[index] {
                         parallelResult
                     } else {
-                        try await withTimeout(effectiveToolTimeout) {
-                        await ToolRuntime.executeMeasured(
-                            executableCall,
-                            bridge: bridge,
-                            catalog: catalog,
-                            serverID: context.serverID,
-                            systemService: systemService,
-                            externalMusicService: externalMusicService,
-                            privacyPermissions: context.privacyPermissions,
-                            allowsLyrics: context.allowsLyrics,
-                            allowsFavoritesAndRatings: context.allowsFavoritesAndRatings,
-                            providerCapabilities: provider.capabilities,
-                            webService: webService,
-                            authorizationContext: authorizationForCall,
-                            executionLease: executionLease,
-                            resourceLeaseRegistry: context.mutationResourceLeaseRegistry,
-                            recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
-                            customToolRegistry: context.customToolRegistry,
-                            availableToolDescriptors: descriptorsForExecution,
-                            runID: runID,
-                            callID: call.id
-                        )
+                        try await withTimeout(effectiveToolTimeout, onInterruption: { callLease.revoke() }) {
+                            await ToolRuntime.executeMeasured(
+                                executableCall,
+                                bridge: bridge,
+                                catalog: catalog,
+                                serverID: context.serverID,
+                                systemService: systemService,
+                                externalMusicService: externalMusicService,
+                                privacyPermissions: context.privacyPermissions,
+                                allowsLyrics: context.allowsLyrics,
+                                allowsFavoritesAndRatings: context.allowsFavoritesAndRatings,
+                                providerCapabilities: provider.capabilities,
+                                webService: webService,
+                                authorizationContext: authorizationForCall,
+                                executionLease: callLease,
+                                resourceLeaseRegistry: context.mutationResourceLeaseRegistry,
+                                recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
+                                customToolRegistry: context.customToolRegistry,
+                                availableToolDescriptors: descriptorsForExecution,
+                                runID: runID,
+                                callID: call.id,
+                                onMutationSubmitted: { receipt in
+                                    await emit(.init(role: .assistant, messages: [.toolProgress(step: receipt.summary)]))
+                                }
+                            )
                         }
                     }
                 } catch is CancellationError {
@@ -1226,6 +1388,7 @@ public struct ToolLoop {
                     if descriptor.permission != .readOnly, isTimeout {
                         indeterminateSideEffects.insert(signature)
                     }
+                    observations.noteFailure(reason, signature: signature, unverified: timeoutFailure?.hasIndeterminateSideEffect ?? false)
                     let text: String
                     if let timeoutFailure {
                         let code = timeoutFailure.failure?.code ?? "tool_timeout"
@@ -1242,8 +1405,13 @@ public struct ToolLoop {
                         presentationText = "（工具执行结果）\(call.name)：失败 - \(reason)"
                     }
                     resultMessages.append(toolResultMessage(callID: call.id, content: text, native: nativeMode))
-                    await emit(AgentChatMessage(role: .assistant, messages: [.text(presentationText)]))
+                    await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: presentationText)]))
                     continue
+                }
+
+                if observations.note(result, descriptor: descriptor, signature: signature) { advanced = true }
+                if !result.success {
+                    await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "\(descriptor.summary)未完成：\(result.summary)")]))
                 }
 
                 // Generic chat owns the UI-facing tool loop too. Preserve
@@ -1291,26 +1459,6 @@ public struct ToolLoop {
                     resultText = "（工具执行结果）lyrics_get：成功 - 歌词已按隐私设置隐藏。"
                 }
                 resultText = ContextManager.truncateToolResult(resultText, limit: descriptor.maxResultCharacters)
-                // 搜索诊断（generic chat 与 deterministic task 共用同一 tracker）：
-                // 结果返回后判定是否产生新 evidence，按工具独立累计 streak；
-                // 失败/空结果也视为“没有新证据”，但不会移除工具或终止循环。
-                if Self.isSearchCapability(call.name) {
-                    var foundNewEvidence = false
-                    if result.success, let evidence = Self.searchEvidenceIDs(from: result.payload) {
-                        let known = searchEvidenceByTool[call.name, default: []]
-                        foundNewEvidence = !evidence.isSubset(of: known)
-                        searchEvidenceByTool[call.name, default: []].formUnion(evidence)
-                    }
-                    let exhausted = convergence.recordSearchOutcome(
-                        toolName: call.name,
-                        foundNewEvidence: foundNewEvidence,
-                        policy: convergencePolicy
-                    )
-                    if exhausted {
-                        selectedTools.removeAll { $0.name == call.name }
-                        resultText += "\n（搜索收敛）\(call.name) 已连续 \(convergencePolicy.maxSameToolNoNewEvidence) 次没有提供新证据，本轮不再暴露该搜索能力。请直接根据已有事实回答；若没有结果，请明确说明。"
-                    }
-                }
                 if descriptor.permission == .readOnly, descriptor.cachePolicy == .task, result.success {
                     cachedReadResults[signature] = resultText
                 } else if descriptor.permission != .readOnly, result.success {
@@ -1329,7 +1477,7 @@ public struct ToolLoop {
                     let query = stringArguments["query"] ?? ""
                     let namespace = stringArguments["namespace"]
                     let limit = min(max(Int(stringArguments["limit"] ?? "8") ?? 8, 1), 50)
-                    _ = Self.expandToolsFromSearch(
+                    let expansion = Self.expandToolsFromSearch(
                         query: query,
                         namespace: namespace,
                         limit: limit,
@@ -1337,6 +1485,11 @@ public struct ToolLoop {
                         current: &selectedTools,
                         allowedOperations: effectiveAuthorization.allowedOperations
                     )
+                    if !expansion.addedEntries.isEmpty {
+                        advanced = true
+                    } else if expansion.discoveredEntries.isEmpty {
+                        observations.noteFailure("没有发现匹配的可用工具。")
+                    }
                     if let stopReason = convergence.stopReason(under: convergencePolicy) {
                         await emit(AgentChatMessage(role: .assistant, messages: [.error(stopReason.userMessage)]))
                         return
@@ -1373,13 +1526,17 @@ public struct ToolLoop {
             }
 
             conversation.append(contentsOf: resultMessages)
-            // The view has one current activity state through `progress`; do
-            // not append a permanent chat bubble after every tool round.
-            // Give provider-side test doubles and URLSession-backed streams a
-            // scheduling boundary before the next request is observed. This
-            // is not a retry or a loop limit; it only preserves ordered
-            // request bookkeeping for asynchronous stream implementations.
-            await Task.yield()
+            let stalled = observations.finishRound(advanced: advanced)
+            if stalled >= max(2, convergencePolicy.maxNoProgressRounds) {
+                let reason = observations.lastFailure ?? "尝试其它方法后仍没有取得新结果。"
+                await emit(AgentChatMessage(role: .assistant, messages: [.error(observations.stoppedReply(reason: reason))]))
+                return
+            }
+            if stalled == 1 {
+                let message = observations.lastFailure.map { "\($0) 正在尝试其它可用方法。" } ?? ToolObservations.alternatePath
+                await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: message)]))
+                conversation.append(AIMessage(role: .user, content: ToolObservations.recoveryInstruction))
+            }
             if nativeMode, !nativeCalls.isEmpty {
                 toolChoice = provider.capabilities.supportsToolChoice ? .auto : nil
             }
@@ -1419,6 +1576,7 @@ public struct ToolLoop {
         initialCustomToolRevision: UInt64,
         intent: AgentTaskIntent,
         policy: AgentTaskPolicy,
+        convergencePolicy: AgentConvergencePolicy,
         initialTaskState: AgentTaskState?,
         sideEffectAuthorization: SideEffectAuthorizationContext,
         enabledFixedSkills: Bool,
@@ -1438,15 +1596,18 @@ public struct ToolLoop {
         // The initial selector already consumed this exact snapshot. A reload
         // is only meaningful after a later registry revision changes.
         var loadedCustomToolRevision: UInt64? = initialCustomToolRevision
-        let requestTimeout = roundTimeout
         let effectiveAuthorization = sideEffectAuthorization
         let requiredCompletionOperations = plan.requiredCompletionOperations
+        let requestHasMultipleTargets = userText.range(
+            of: #"然后|之后|接着|同时|分别|以及|并且|并将|再把|第[二三]|两次|三次|、|\band\b|\bthen\b|\btwice\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
         let nativeMode = provider.supportsToolCalling
             && provider.capabilities.toolMode != .none
             && provider.capabilities.toolMode != .textualToolProtocol
         if provider.capabilities.toolMode == .none {
             await emit(AgentChatMessage(role: .assistant, messages: [.error(
-                "当前接口未配置 Auralis 原生工具调用协议；请在设置中选择兼容的 Chat Completions、Responses 或 Messages 协议后再执行播放、队列、歌单或索引操作。"
+                "当前模型接口无法调用 Auralis 操作工具，且本次请求没有可用的本地替代路径，无法执行。可在 AI 助手设置中改用支持工具调用的接口。"
             )]))
             return
         }
@@ -1581,8 +1742,7 @@ public struct ToolLoop {
         // checkpoint. This is protocol-preserving recovery, not a tool-call or
         // model-capability limit.
         var didRecoverSkillProviderFailure = false
-        // 非 Skill 的模型轮同样允许一次超时换路径恢复；成功一轮后重新计数。
-        var didRecoverProviderTimeout = false
+        var observations = ToolObservations()
         // A fixed skill may repair a malformed classification response a
         // couple of times, but it must never turn a non-compliant provider
         // into an unbounded correction loop.
@@ -1592,7 +1752,8 @@ public struct ToolLoop {
         var convergence = AgentConvergenceTracker()
         // Mutation / deterministic 任务的模型正文是 provisional：完成条件满足前
         // 不实时上屏，避免“已经替换好了”在真实副作用成功前误导用户。
-        let buffersProvisionalText = Self.policyRequiresToolExecution(policy)
+        let requiresWrite = plan.semantics.requiresSideEffect
+        let buffersProvisionalText = requiresWrite || Self.policyRequiresToolExecution(policy)
         // 供应商原生推理续接状态（按 assistant 消息 id 归档）。
         var continuationsByMessageID: [UUID: [AIProviderContinuation]] = [:]
         // AI-11 诊断：协议/端点模式 + 每轮（请求/工具/恢复）分阶段记录。
@@ -1637,10 +1798,6 @@ public struct ToolLoop {
             }
             if Task.isCancelled {
                 await emit(AgentChatMessage(role: .assistant, messages: [.text("已取消。")]))
-                return
-            }
-            if let violation = taskState.budgetViolation(policy: policy) {
-                await emit(AgentChatMessage(role: .assistant, messages: [.error(violation.localizedDescription)]))
                 return
             }
             convergence.recordModelRound()
@@ -1827,7 +1984,7 @@ public struct ToolLoop {
                     outcome = try await streamWithFallback(
                         provider: provider,
                         request: request,
-                        timeout: requestTimeout,
+                        timeout: modelTimeout(for: request),
                         onAnswerDelta: { delta in
                             if !buffersProvisionalText {
                                 await Self.emitStreamingDelta(delta, emit: emit)
@@ -1835,6 +1992,9 @@ public struct ToolLoop {
                         },
                         onReasoningDelta: { delta in
                             await Self.emitStreamingReasoningDelta(delta, emit: emit)
+                        },
+                        onRecovery: { message in
+                            await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: message)]))
                         }
                     )
                 } catch is CancellationError {
@@ -1861,33 +2021,16 @@ public struct ToolLoop {
                         conversation.append(AIMessage(role: .user, content: "系统恢复：\(recovery.message)"))
                         continue
                     }
-                    if error is AgentRunnerError, !didRecoverProviderTimeout {
-                        didRecoverProviderTimeout = true
-                        pendingRecoveryStarted = Date()
-                        let recovery = "AI 回答等待已达到 360 秒上限；已停止这一轮并要求 Agent 改走不同的可用路径。"
-                        taskState.errors.append(recovery)
-                        taskState.pendingActions = [recovery]
-                        taskState.status = .waitingForTool
-                        taskState.updatedAt = .now
-                        await state(taskState)
-                        await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: recovery)]))
-                        conversation.append(AIMessage(
-                            role: .user,
-                            content: "系统恢复：上一轮模型请求达到 360 秒等待上限。不要重复同一路径；根据已有事实改用不同工具、不同参数或更短规划继续，并明确报告结果。"
-                        ))
-                        continue
-                    }
-                    // Provider 协议在请求前已经确定。非超时网络瞬时错误由
-                    // streamWithFallback/completeWithRetry 按同一协议重试；失败后
-                    // 不能在同一任务里改写成另一种协议。
-                    let prefix = nativeMode ? "原生工具协议请求失败" : "AI 服务暂时不可用"
-                    await emit(AgentChatMessage(role: .assistant, messages: [.error("\(prefix)：\(Self.errorText(error))；已完成可用恢复尝试，未切换工具协议。")]))
+                    let reply = observations.stoppedReply(reason: "模型服务未能继续处理：\(Self.errorText(error))")
+                    taskState.errorState = reply
+                    taskState.status = .failed
+                    await state(taskState)
+                    await emit(AgentChatMessage(role: .assistant, messages: [.error(reply)]))
                     return
                 }
             }
 
             didRecoverSkillProviderFailure = false
-            didRecoverProviderTimeout = false
 
             // AI-11 诊断：记录本轮请求阶段（模型、终止原因、request ID、
             // token 分类）；工具阶段耗时在工具执行后补记到同一轮。
@@ -1942,7 +2085,16 @@ public struct ToolLoop {
             // ACTION 仅属于请求开始时已经确定的文本协议。
             let streamedText = outcome.answerText
             let nativeCalls = nativeMode ? outcome.toolCalls : []
-            let textActions = !nativeMode && nativeCalls.isEmpty ? parseActions(from: streamedText) : []
+            let textActions = !nativeMode && nativeCalls.isEmpty && outcome.allowsTextActions
+                ? parseActions(from: streamedText) : []
+            if outcome.termination.kind == .refused {
+                let reply = observations.stoppedReply(reason: "模型明确拒绝了这项请求。")
+                taskState.errorState = reply
+                taskState.status = .insufficient
+                await state(taskState)
+                await emit(AgentChatMessage(role: .assistant, messages: [.error(reply)]))
+                return
+            }
 
             // A stateful skill owns its state transitions.  At a model-output
             // step the provider contributes only typed data; it never has to
@@ -2024,12 +2176,18 @@ public struct ToolLoop {
                 )
             }
 
+            let requiredEffectsConfirmed = !requiresWrite || (
+                !observations.confirmedWrites.isEmpty &&
+                requiredCompletionOperations.allSatisfy {
+                    taskState.facts[AgentCompletionEvaluator.completionOperationFactKey($0)] == "success"
+                }
+            )
             // 真实工具已经完成时，先结算事实，再处理模型是否返回最终文字。
             // 许多中转在 tool result 后只返回 reasoning 或空 content；这不应覆盖成功状态。
             if nativeCalls.isEmpty,
                textActions.isEmpty,
                skillInternalCall == nil,
-               completionFactsSatisfied {
+               completionFactsSatisfied, requiredEffectsConfirmed, !observations.unverifiedWrite {
                 let reply = Self.formatAssistantReply(streamedText.trimmingCharacters(in: .whitespacesAndNewlines))
                 if activeSkill != nil {
                     Self.mergeSkillFacts(activeSkill, into: &taskState)
@@ -2055,41 +2213,29 @@ public struct ToolLoop {
                 let deterministicSummary = activeSkill != nil
                     ? Self.skillCompletionMessage(activeSkill)
                     : Self.deterministicCompletionSummary(policy: policy, presentation: presentation)
-                // Preserve a non-empty provider answer verbatim. Compatibility
-                // providers are allowed to choose their own short completion
-                // wording (for example “已处理完成。”); the deterministic
-                // summary is only a fallback for empty/typeless responses.
-                let finalText = reply.isEmpty ? deterministicSummary : reply
+                let finalText = observations.mutationReply() ?? (reply.isEmpty ? deterministicSummary : reply)
                 if !finalText.isEmpty {
                     await emit(AgentChatMessage(role: .assistant, messages: [.text(finalText)]))
                 }
                 return
             }
 
-            if streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               nativeCalls.isEmpty,
-               textActions.isEmpty,
-               skillInternalCall == nil {
-                let failure = nativeMode
-                    ? "原生工具协议返回了空内容，未切换到 ACTION 或本地音乐搜索；请检查 Provider 的原生工具兼容性后重试。"
-                    : "模型在 ACTION 协议下未返回可用内容，任务未完成。"
-                taskState.status = .insufficient
-                taskState.errorState = failure
-                taskState.updatedAt = .now
-                await state(taskState)
-                await emit(AgentChatMessage(role: .assistant, messages: [.error(failure)]))
-                return
-            }
             if nativeCalls.isEmpty && textActions.isEmpty && skillInternalCall == nil {
                 // 模型已输出最终回答 → 正常终止本轮任务。
                 // 流式收尾：Coordinator 会把 in-flight 流式气泡原地定型为该最终文本，
                 // 不会出现「流式半成品 + 成品」两条重复气泡。
                 let reply = Self.formatAssistantReply(streamedText.trimmingCharacters(in: .whitespacesAndNewlines))
                 let completionDecision: AgentModelAnswerDecision
-                if let activeSkill {
+                if observations.unverifiedWrite {
+                    completionDecision = .fail("仍有写操作需要核验。")
+                } else if let activeSkill {
                     completionDecision = activeSkill.completionDecision(
                         repairAttempts: completionRepairAttempts
                     )
+                } else if !requiredEffectsConfirmed {
+                    completionDecision = completionRepairAttempts == 0
+                        ? .continueTask("需要调用工具完成用户要求的操作。")
+                        : .fail("没有取得这项操作所需的工具结果。")
                 } else {
                     completionDecision = AgentCompletionEvaluator.evaluateModelAnswer(
                         reply,
@@ -2114,7 +2260,7 @@ public struct ToolLoop {
                     if let finalMessage = presentation.finalMessage() {
                         await emit(AgentChatMessage(role: .assistant, messages: [finalMessage]))
                     }
-                    await emit(AgentChatMessage(role: .assistant, messages: [.text(reply)]))
+                    await emit(AgentChatMessage(role: .assistant, messages: [.text(observations.mutationReply() ?? reply)]))
                     return
                 case let .continueTask(instruction):
                     completionRepairAttempts += 1
@@ -2129,20 +2275,19 @@ public struct ToolLoop {
                     taskState.status = .waitingForTool
                     taskState.updatedAt = .now
                     await state(taskState)
-                    conversation.append(AIMessage(role: .assistant, content: reply))
-                    conversation.append(AIMessage(role: .user, content: "系统完成条件校验：\(instruction)"))
+                    if !reply.isEmpty { conversation.append(AIMessage(role: .assistant, content: reply)) }
+                    await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: ToolObservations.alternatePath)]))
+                    conversation.append(AIMessage(role: .user, content: "\(instruction) \(ToolObservations.recoveryInstruction)"))
                     continue
                 case let .fail(message):
                     taskState.status = .insufficient
-                    taskState.errorState = message
+                    let reply = observations.stoppedReply(reason: observations.lastFailure ?? message)
+                    taskState.errorState = reply
                     taskState.updatedAt = .now
                     await state(taskState)
-                    // Completion 校验失败属于任务结果，不是 UI 级故障。保留
-                    // errorState 给诊断/日志，但聊天窗口用正常 assistant 文本说明
-                    // 哪里未完成，避免把 Runtime 内部校验以红色错误泄漏给用户。
                     await emit(AgentChatMessage(
                         role: .assistant,
-                        messages: [.text("这次任务没有完整执行完成：\(message)")]
+                        messages: [.error(reply)]
                     ))
                     return
                 }
@@ -2244,6 +2389,8 @@ public struct ToolLoop {
             var toolMessages: [AIMessage] = []
             var shouldCompactSkillTranscript = false
             var fixedSkillFailure: String?
+            var advanced = false
+            var unresolvedCalls = calls.count
             // 本轮统计（用于合并工具轨迹展示）。
             var roundSearchCalls = 0
             var roundToolNames: Set<String> = []
@@ -2251,6 +2398,10 @@ public struct ToolLoop {
             let toolPhaseStarted = Date()
 
             for rawCall in calls {
+                if Task.isCancelled {
+                    await emit(AgentChatMessage(role: .assistant, messages: [.text("已取消。")]))
+                    return
+                }
                 var call = rawCall
                 var skillOwnedToolsNotLoaded: [String] = []
                 if let activeSkill, activeSkill.ownedToolNames.contains(call.name) {
@@ -2270,10 +2421,6 @@ public struct ToolLoop {
                 }
                 diagnostics.recordToolCall(call.name)
                 let diagnosticArgs = AgentSensitiveDataRedactor.arguments(call.arguments)
-                if let violation = taskState.budgetViolation(policy: policy) {
-                    await emit(AgentChatMessage(role: .assistant, messages: [.error(violation.localizedDescription)]))
-                    return
-                }
                 roundToolNames.insert(call.name)
                 if AgentTaskWorkingSet.isSearchTool(call.name) { roundSearchCalls += 1 }
 
@@ -2293,22 +2440,23 @@ public struct ToolLoop {
                     continue
                 }
 
+                guard let descriptor = Self.descriptor(for: call, in: availableToolDescriptors) else {
+                    observations.noteFailure("当前没有模型请求的工具。")
+                    ws.recordTrace(AgentToolTrace(tool: call.name, args: diagnosticArgs, summary: "未知工具", reused: false))
+                    toolMessages.append(Self.toolResultMessage(
+                        callID: call.id,
+                        content: "工具 \(call.name) 不存在。请通过 tool_search 查找不同的可用工具。",
+                        native: nativeMode
+                    ))
+                    continue
+                }
                 guard Self.isModelToolCallAdmitted(call, admission: roundAdmission) else {
+                    observations.noteFailure("所需工具尚未加载。")
                     let failureText = "（工具执行结果）\(call.name)：未执行 - 该工具尚未加载到本轮工具 schema。如确实需要此能力，请先使用 tool_search 发现并加载。"
                     ws.recordTrace(AgentToolTrace(tool: call.name, args: diagnosticArgs, summary: "工具尚未加载到本轮 schema", reused: false))
                     toolMessages.append(Self.toolResultMessage(
                         callID: call.id,
                         content: failureText,
-                        native: nativeMode
-                    ))
-                    continue
-                }
-
-                guard let descriptor = Self.descriptor(for: call, in: availableToolDescriptors) else {
-                    ws.recordTrace(AgentToolTrace(tool: call.name, args: diagnosticArgs, summary: "未知工具", reused: false))
-                    toolMessages.append(Self.toolResultMessage(
-                        callID: call.id,
-                        content: "执行失败：未知工具 \(call.name)",
                         native: nativeMode
                     ))
                     continue
@@ -2330,6 +2478,7 @@ public struct ToolLoop {
                 }
 
                 if call.malformedArguments {
+                    observations.noteFailure("模型生成的工具参数无效。")
                     let failureText = "（工具执行结果）\(call.name): 参数 JSON 不完整或被截断，本次没有执行工具。"
                     taskState.errors.append(failureText)
                     convergence.recordMalformedCall()
@@ -2386,7 +2535,10 @@ public struct ToolLoop {
                     // but an indeterminate remote write remains user-visible:
                     // the user must know that no automatic retry was made.
                     if ws.isIndeterminateSideEffect(tool: call.name, args: stringArguments) {
+                        observations.noteFailure(reason, unverified: true)
                         await emit(AgentChatMessage(role: .assistant, messages: [.text(reason)]))
+                    } else {
+                        unresolvedCalls -= 1
                     }
                     toolMessages.append(Self.toolResultMessage(
                         callID: call.id,
@@ -2429,11 +2581,21 @@ public struct ToolLoop {
                     continue
                 }
 
+                let signature = Self.confirmationSignature(name: call.name, args: stringArguments)
+                if observations.failedCalls.contains(signature) {
+                    toolMessages.append(Self.toolResultMessage(
+                        callID: call.id,
+                        content: "同一调用已经失败，请根据已有结果改用其它工具或方法。",
+                        native: nativeMode
+                    ))
+                    continue
+                }
                 // ③ 执行工具（实际只执行一次；写入任务级缓存供后续复用）。
                 await progress(AgentProgress(
                     toolSteps: toolStepCount,
                     currentStep: "执行 \(call.name)"
                 ))
+                await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "正在执行\(descriptor.summary)…")]))
                 taskState.status = .waitingForTool
                 taskState.updatedAt = .now
                 await state(taskState)
@@ -2441,7 +2603,6 @@ public struct ToolLoop {
                 let executableCall = call.usesTextProtocol
                     ? structuredToolCall(name: call.name, legacyArguments: stringArguments)
                     : ToolCall(name: call.name, arguments: call.arguments)
-                let signature = Self.confirmationSignature(name: call.name, args: stringArguments)
 
                 if descriptor.requiresExplicitUserApproval {
                     let pending = await Self.pendingConfirmation(
@@ -2465,6 +2626,7 @@ public struct ToolLoop {
                     }
                     await emit(AgentChatMessage(role: .assistant, messages: [.confirmation(pending)]))
                     guard await confirm(pending) else {
+                        observations.noteFailure("该操作未获得用户确认。")
                         deniedConfirmationSignatures.insert(signature)
                         let message = "用户未批准「\(descriptor.summary)」，本次未执行。"
                         taskState.errors.append(message)
@@ -2486,11 +2648,12 @@ public struct ToolLoop {
                 let effectiveToolTimeout = Self.effectiveToolTimeout(descriptor, requested: toolTimeout)
                 let executionCallID = call.id
                 let descriptorsForExecution = availableToolDescriptors
+                let callLease = executionLease.scopedToCall()
                 // 真正执行：identical signature streak 只在执行处累计；
                 // totalToolCalls 已在调用层 recordTotalCall() 计过一次，这里不再计。
                 convergence.recordToolExecution(signature: convergenceSignature)
                 do {
-                    result = try await Self.withTimeout(effectiveToolTimeout) {
+                    result = try await Self.withTimeout(effectiveToolTimeout, onInterruption: { callLease.revoke() }) {
                         await ToolRuntime.executeMeasured(
                             executableCall,
                             bridge: bridge,
@@ -2505,14 +2668,17 @@ public struct ToolLoop {
                             webService: webService,
                             authorizationContext: authorizationForCall,
                             activeSkillID: activeSkillID,
-                            executionLease: executionLease,
+                            executionLease: callLease,
                             resourceLeaseRegistry: context.mutationResourceLeaseRegistry,
                             recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
                             customToolRegistry: context.customToolRegistry,
                             availableToolDescriptors: descriptorsForExecution,
                             capabilityEnvironment: capabilityEnvironment,
                             runID: runID,
-                            callID: executionCallID
+                            callID: executionCallID,
+                            onMutationSubmitted: { receipt in
+                                await emit(.init(role: .assistant, messages: [.toolProgress(step: receipt.summary)]))
+                            }
                         )
                     }
                 } catch is CancellationError {
@@ -2545,6 +2711,11 @@ public struct ToolLoop {
                     } else {
                         failureText = "（工具执行结果）\(call.name): 执行中断 - \(Self.errorText(error))"
                     }
+                    observations.noteFailure(
+                        error is AgentRunnerError ? "\(descriptor.summary)超出工具等待上限。" : Self.errorText(error),
+                        signature: signature,
+                        unverified: error is AgentRunnerError && descriptor.permission != .readOnly
+                    )
                     if let activeSkill,
                        activeSkill.ownedToolNames.contains(call.name) {
                         let consumption = activeSkill.handleToolFailure(name: call.name, message: failureText)
@@ -2561,6 +2732,12 @@ public struct ToolLoop {
                         : "工具 \(call.name) 本次未完成：\(failureText)"
                     await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: visibleResult)]))
                     continue
+                }
+                if observations.note(result, descriptor: descriptor, signature: signature) { advanced = true }
+                if result.success {
+                    unresolvedCalls -= 1
+                } else {
+                    await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "\(descriptor.summary)未完成：\(result.summary)")]))
                 }
                 if result.hasIndeterminateSideEffect, result.permission != .readOnly {
                     ws.recordIndeterminateSideEffect(tool: call.name, args: stringArguments)
@@ -2609,6 +2786,11 @@ public struct ToolLoop {
                     )
                     let discoveredEntries = expansion.discoveredEntries
                     let addedToolToSchema = !expansion.addedEntries.isEmpty
+                    if addedToolToSchema {
+                        advanced = true
+                    } else if discoveredEntries.isEmpty {
+                        observations.noteFailure("没有发现匹配的可用工具。")
+                    }
                     diagnostics.recordToolSearch(query: query, returned: discoveredEntries.map(\.name))
                     // 搜索结果只携带能力和风险元数据；普通本地 mutation 不因
                     // 语义分析遗漏而被标成不可执行。
@@ -2783,12 +2965,10 @@ public struct ToolLoop {
                 return
             }
 
-            if pendingMutationFinalization, duplicateMutationFinalization {
-                // A successful mutation already satisfies the
-                // current request and the provider has planned the exact same
-                // call again. The working-set idempotence guard still protects
-                // the duplicate call; do not expose that recovery detail as a
-                // second user-visible operation.
+            if pendingMutationFinalization,
+               duplicateMutationFinalization ||
+                (convergencePolicy != .legacyPermissive && !requestHasMultipleTargets && !requiredCompletionOperations.isEmpty),
+               unresolvedCalls == 0, !observations.unverifiedWrite, activeSkill == nil {
                 _ = AgentCompletionEvaluator.markFactsSatisfied(
                     state: &taskState,
                     policy: policy,
@@ -2800,12 +2980,34 @@ public struct ToolLoop {
                 if let finalMessage = presentation.finalMessage() {
                     finalMessages.append(finalMessage)
                 }
-                finalMessages.append(.text(Self.deterministicCompletionSummary(policy: policy, presentation: presentation)))
+                let summary = observations.mutationReply() ?? observations.confirmedWrites.filter { !$0.isEmpty }.joined(separator: "\n")
+                finalMessages.append(.text(summary.isEmpty
+                    ? Self.deterministicCompletionSummary(policy: policy, presentation: presentation)
+                    : summary))
                 await emit(AgentChatMessage(
                     role: .assistant,
                     messages: finalMessages
                 ))
                 return
+            }
+
+            let stalled = observations.finishRound(advanced: advanced)
+            if stalled >= max(2, convergencePolicy.maxNoProgressRounds) {
+                let reason = observations.lastFailure ?? "尝试其它方法后仍没有取得新结果。"
+                let reply = observations.stoppedReply(reason: reason)
+                taskState.status = .insufficient
+                taskState.errorState = reply
+                taskState.pendingActions = []
+                diagnostics.convergenceStopReason = AgentConvergenceStopReason.noProgress.rawValue
+                taskState.diagnostics = diagnostics
+                await state(taskState)
+                await emit(AgentChatMessage(role: .assistant, messages: [.error(reply)]))
+                return
+            }
+            if stalled == 1 {
+                let message = observations.lastFailure.map { "\($0) 正在尝试其它可用方法。" } ?? ToolObservations.alternatePath
+                await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: message)]))
+                conversation.append(AIMessage(role: .user, content: ToolObservations.recoveryInstruction))
             }
 
             // 普通任务在工具回灌后回到 auto；封闭分类阶段始终锁定唯一的
@@ -3398,211 +3600,102 @@ public struct ToolLoop {
 
     // MARK: - LLM 调用鲁棒性
 
-    /// 瞬时失败后自动重试一次的间隔。取值略大于 Provider 内部退避的首跳，
-    /// 保证「Provider 内 3 次 + 这里再来一轮」之间有喘息时间。
-    static let transientRetryDelay: TimeInterval = 0.8
-
-    /// 助手页聊天与设置页「测试连接」共用同一个 Provider，但此前聊天路径**首次失败就降级**，
-    /// 鲁棒性反而不如测试按钮（用户手点几次 = 手动重试），于是出现
-    /// 「测试要试好多次才成功，成功后聊天又失败」的错觉。这里补一次自动重试，
-    /// 让两条路径的容错等级对齐。
-    ///
-    /// 只对**瞬时故障**重试（5xx / 限流 / 网络抖动 / 空响应 / 截断 JSON / 单轮超时）；
-    /// Key 无效、路径错误、格式不兼容等确定性错误立即上抛，不做无谓等待。
-    private static func completeWithRetry(
-        provider: any AIProvider,
-        request: AICompletionRequest
-    ) async throws -> AICompletionResponse {
-        do {
-            return try await withTimeout(roundTimeout) { try await provider.complete(request) }
-        } catch let error where isTransientFailure(error) {
-            // Task.sleep 在取消时抛 CancellationError，会被上层按「已取消」处理。
-            try await Task.sleep(nanoseconds: UInt64(transientRetryDelay * 1_000_000_000))
-            return try await withTimeout(roundTimeout) { try await provider.complete(request) }
+    private static func modelTimeout(for request: AICompletionRequest) -> TimeInterval {
+        if request.reasoning?.mode == .enabled || request.hostedTools?.isEmpty == false {
+            return extendedRoundTimeout
         }
+        return roundTimeout
     }
 
-    /// 判定错误是否值得再试一次。与 `AIProviderError.isTransient` 同源，额外覆盖网络层错误。
-    ///
-    /// 单次 helper 内仍不原样重放 `AgentRunnerError.timeout`：360 秒到点后由上层
-    /// ToolLoop 把“超时”作为观察结果回灌并要求换路径，而不是在 helper 中复制同一请求。
-    /// 其余瞬时故障（5xx / 429 / 连接重置 / 空响应 / 截断 JSON）可快速原协议重试。
-    static func isTransientFailure(_ error: Error) -> Bool {
-        AgentFailureClassifier.classify(error).isRetryable
-    }
-
-    /// 记录一次流式请求是否已经产出过可见内容。
-    /// 只有「一个 delta 都还没产出就失败」的瞬时故障才值得重试，
-    /// 避免把已经展示给用户的流式文本再打一遍。
-    private actor StreamProgress {
-        private(set) var hasOutput = false
-        func note(_ delta: String) {
-            if !delta.isEmpty { hasOutput = true }
-        }
-    }
-
-    /// 流式生成一轮模型回答：逐 delta 推送增量，同时收集文本与原生工具调用。
-    ///
-    /// 与 `completeWithRetry` 对齐的容错：
-    /// - 瞬时故障（5xx / 429 / 网络抖动 / 空响应 / 截断 JSON）且尚未产出任何 delta → 补一次重试；
-    /// - 单轮超时 / 用户取消 → 不在 helper 内原样重试，交给上层执行换路径恢复或取消。
-    private static func streamWithRetry(
-        provider: any AIProvider,
-        request: AICompletionRequest,
-        timeout: TimeInterval,
-        onAnswerDelta: @escaping @Sendable (String) async -> Void,
-        onReasoningDelta: @escaping @Sendable (String) async -> Void
-    ) async throws -> StreamOutcome {
-        let progress = StreamProgress()
-        let consume: (any AIProvider, AICompletionRequest) async throws -> StreamOutcome = { provider, request in
-            try await streamOnce(
-                provider: provider,
-                request: request,
-                timeout: timeout,
-                onAnswerDelta: { delta in
-                    await progress.note(delta)
-                    await onAnswerDelta(delta)
-                },
-                onReasoningDelta: { delta in
-                    await progress.note(delta)
-                    await onReasoningDelta(delta)
-                }
-            )
-        }
-        do {
-            return try await consume(provider, request)
-        } catch {
-            // 取消 / 超时 / 确定性错误一律不重试，与 completeWithRetry 保持一致。
-            guard Self.isTransientFailure(error), await progress.hasOutput == false else {
-                throw error
-            }
-            try await Task.sleep(nanoseconds: UInt64(transientRetryDelay * 1_000_000_000))
-            return try await consume(provider, request)
-        }
-    }
-
-    /// 流式请求正常结束但没有任何可见文本/工具调用时，补发一次非流式请求。
-    ///
-    /// NewAPI/本地中转常见两类兼容差异：SSE 通道提前结束，或模型把内容只放在
-    /// reasoning 通道。后者先做一次无工具、关闭 reasoning 的最终回答修复；若仍
-    /// 为空则明确失败，绝不静默把思考链混进正文。
+    /// A failed or empty stream changes the request path once. The retry uses
+    /// non-streaming and disables optional reasoning while preserving the wire
+    /// protocol and, for an uncompleted tool-planning turn, its tool schema.
     private static func streamWithFallback(
         provider: any AIProvider,
         request: AICompletionRequest,
         timeout: TimeInterval,
         onAnswerDelta: @escaping @Sendable (String) async -> Void,
-        onReasoningDelta: @escaping @Sendable (String) async -> Void
+        onReasoningDelta: @escaping @Sendable (String) async -> Void,
+        onRecovery: @escaping @Sendable (String) async -> Void
     ) async throws -> StreamOutcome {
-        var streamed = try await streamWithRetry(
-            provider: provider,
-            request: request,
-            timeout: timeout,
-            onAnswerDelta: onAnswerDelta,
-            onReasoningDelta: onReasoningDelta
-        )
-        // 非正常终止不得视为任务完成：截断时未闭合的工具参数不能执行；
-        // 连接中断时恢复路径沿用既有超时/失败语义，不重复已确认的写操作。
-        switch streamed.termination.kind {
-        case .truncated:
-            throw AIProviderError.outputTruncated
-        case .transportInterrupted, .paused:
-            let reason = streamed.termination.rawReason ?? "unknown"
-            throw AIProviderError.transport("模型响应流在显式终止信号前结束（\(reason)）；本轮不作为正常完成。")
-        case .failed:
-            throw AIProviderError.transport("模型响应流报告失败（\(streamed.termination.rawReason ?? "unknown")）。")
-        case .cancelled:
-            throw CancellationError()
-        case .refused:
-            streamed.toolCalls = []
-        case .completed, .toolCallsReady:
-            // refused：模型完成回合但拒绝请求，其说明文本就是最终回答，
-            // 由完成度评估器判定任务是否真正完成，不当作传输故障。
-            break
-        }
-        guard streamed.answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              streamed.toolCalls.isEmpty
-        else {
-            return streamed
-        }
-
-        // A reasoning-only stream is already a completed model turn from the
-        // provider's point of view. Do not give that turn another opportunity
-        // to emit a native tool call: the recovery path must only ask for a
-        // user-visible answer with tools and reasoning disabled. Otherwise a
-        // compatible gateway can turn a missing answer into an unexpected
-        // mutation on the fallback round.
-        let reasoningOnly = !streamed.reasoningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let fallbackRequest = reasoningOnly
-            ? finalAnswerRepairRequest(from: request)
-            : request
-        let response = try await completeWithRetry(provider: provider, request: fallbackRequest)
-        var fallback = streamed
-        fallback.answerText = response.content
-        // Never hand tool calls back to ToolLoop after a reasoning-only turn.
-        // The fallback request has no tools, but keep this invariant even for
-        // providers that ignore that request contract.
-        fallback.toolCalls = reasoningOnly ? [] : (response.toolCalls ?? [])
-        fallback.webCitations = response.webCitations ?? streamed.webCitations
-        fallback.inputTokens = response.inputTokens ?? streamed.inputTokens
-        fallback.outputTokens = response.outputTokens ?? streamed.outputTokens
-        fallback.cacheReadTokens = response.cacheReadTokens ?? streamed.cacheReadTokens
-        fallback.cacheCreationTokens = response.cacheCreationTokens ?? streamed.cacheCreationTokens
-        fallback.reasoningTokens = response.reasoningTokens ?? streamed.reasoningTokens
-        fallback.requestID = response.requestID ?? streamed.requestID
-        // 非流式补发的响应携带自己的续接状态（对应实际回答这一轮）；
-        // reasoningOnly 修复轮禁止工具，其续接状态不进入 transcript。
-        if !reasoningOnly, let continuations = response.continuations {
-            fallback.continuations = continuations
-        }
-        if fallback.reasoningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let reasoning = response.reasoning,
-           !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            fallback.reasoningText = reasoning
-            await onReasoningDelta(reasoning)
-        }
-        if !response.content.isEmpty {
-            await onAnswerDelta(response.content)
-        }
-
-        if fallback.answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           fallback.toolCalls.isEmpty {
-            let repair = try await completeWithRetry(
+        let streamed: StreamOutcome
+        do {
+            streamed = try await streamOnce(
                 provider: provider,
-                request: finalAnswerRepairRequest(from: request)
+                request: request,
+                timeout: timeout,
+                onAnswerDelta: onAnswerDelta,
+                onReasoningDelta: onReasoningDelta
             )
-            let repairedAnswer = repair.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !repairedAnswer.isEmpty, repair.toolCalls?.isEmpty != false else {
-                throw AIProviderError.malformedResponse(
-                    detail: "模型未产生可显示正文，且最终回答修复未产生可显示正文",
-                    retryable: false
-                )
+            switch streamed.termination.kind {
+            case .truncated:
+                throw AIProviderError.outputTruncated
+            case .transportInterrupted, .paused, .failed:
+                throw AIProviderError.transport("模型响应未完整结束（\(streamed.termination.rawReason ?? streamed.termination.kind.rawValue)）。")
+            case .cancelled:
+                throw CancellationError()
+            case .refused:
+                var refusal = streamed
+                refusal.toolCalls = []
+                return refusal
+            case .completed, .toolCallsReady:
+                if !streamed.answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !streamed.toolCalls.isEmpty {
+                    return streamed
+                }
             }
-            fallback.answerText = repair.content
-            fallback.inputTokens = repair.inputTokens ?? fallback.inputTokens
-            fallback.outputTokens = repair.outputTokens ?? fallback.outputTokens
-            await onAnswerDelta(repair.content)
+        } catch {
+            let failure = AgentFailureClassifier.classify(error)
+            guard failure == .timeout || failure.isRetryable else { throw error }
+            await onRecovery("模型的流式响应未完成，正在尝试非流式请求。")
+            return try await completeRecovery(provider: provider, from: request, answerOnly: false)
         }
-        return fallback
+
+        let reasoningOnly = !streamed.reasoningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        await onRecovery("模型已结束本轮，但没有给出正文或工具调用，正在请求可用的结果。")
+        return try await completeRecovery(provider: provider, from: request, answerOnly: reasoningOnly)
     }
 
-    private static func finalAnswerRepairRequest(
-        from request: AICompletionRequest
-    ) -> AICompletionRequest {
+    private static func completeRecovery(
+        provider: any AIProvider,
+        from request: AICompletionRequest,
+        answerOnly: Bool
+    ) async throws -> StreamOutcome {
         var transcript = request.transcript
-        transcript.append(.userText("基于当前上下文，只输出给用户的最终答案。不要重新调用工具，不要输出思考过程。"))
-        return AICompletionRequest(
+        transcript.append(.userText(answerOnly
+            ? "基于当前上下文直接给出最终答复。如果工具不可用或任务未执行，请如实说明。不要调用工具。"
+            : "上一条模型响应路径未得到可用结果。直接给出简短计划并使用可用工具，或明确说明为什么无法执行。"))
+        let recoveryRequest = AICompletionRequest(
             model: request.model,
             transcript: transcript,
             temperature: request.temperature,
             maxTokens: request.maxTokens,
-            tools: nil,
-            toolChoice: AIToolChoice.none,
-            hostedTools: nil,
-            outputFormat: .text,
-            reasoning: AIReasoningConfiguration(
-                mode: .disabled,
-                effort: request.reasoning?.effort ?? .low
-            )
+            tools: answerOnly ? nil : request.tools,
+            toolChoice: answerOnly ? AIToolChoice.none : request.toolChoice,
+            hostedTools: answerOnly ? nil : request.hostedTools,
+            outputFormat: answerOnly ? .text : request.outputFormat,
+            reasoning: AIReasoningConfiguration(mode: .disabled, effort: request.reasoning?.effort ?? .low)
+        )
+        let response = try await withTimeout(recoveryTimeout) { try await provider.complete(recoveryRequest) }
+        let finish = response.finishReason
+        let refused = finish == "content_filter" || finish == "refusal"
+        if ["length", "max_tokens", "max_output_tokens"].contains(finish ?? "") {
+            throw AIProviderError.outputTruncated
+        }
+        let calls = answerOnly || refused ? [] : (response.toolCalls ?? [])
+        return StreamOutcome(
+            reasoningText: response.reasoning ?? "",
+            answerText: response.content,
+            toolCalls: calls,
+            webCitations: response.webCitations ?? [],
+            inputTokens: response.inputTokens,
+            outputTokens: response.outputTokens,
+            cacheReadTokens: response.cacheReadTokens,
+            cacheCreationTokens: response.cacheCreationTokens,
+            reasoningTokens: response.reasoningTokens,
+            requestID: response.requestID,
+            continuations: answerOnly ? [] : (response.continuations ?? []),
+            termination: refused ? AIStreamTermination(kind: .refused, rawReason: finish) : .completed,
+            allowsTextActions: !answerOnly
         )
     }
 
@@ -3661,7 +3754,8 @@ public struct ToolLoop {
                     return outcome
                 }
             }
-            if Task.isCancelled { throw CancellationError() }
+            try Task.checkCancellation()
+            outcome.termination = AIStreamTermination(kind: .transportInterrupted, rawReason: "EOF")
             return outcome
         }
     }
@@ -3703,13 +3797,10 @@ public struct ToolLoop {
             payload: result.payload,
             permissions: context.privacyPermissions
         )
-        let status = result.success ? "成功" : "失败"
+        let status = result.mutationReceipt?.statusText ?? (result.success ? "成功" : "失败")
 
         guard missingCategories.isEmpty else {
-            let detail = result.success
-                ? "本地执行已完成；详细结果按隐私设置未发送给 Provider。"
-                : "本地执行失败；详细结果按隐私设置未发送给 Provider。"
-            return "（工具执行结果）\(callName): \(status) - \(detail)"
+            return "（工具执行结果）\(callName): \(status) - 详细结果按隐私设置保留在本地。"
         }
 
         var text = "（工具执行结果）\(callName): \(status) - \(result.summary)"
@@ -3784,6 +3875,10 @@ public struct ToolLoop {
         case let .trackCards(cards):
             return Set(cards.map { $0.globalID.description })
         case let .albumCards(cards):
+            return Set(cards.map { $0.globalID.description })
+        case let .artistCards(cards):
+            return Set(cards.map { $0.globalID.description })
+        case let .playlistCards(cards):
             return Set(cards.map { $0.globalID.description })
         case let .webSources(sources):
             return Set(sources.map { WebSource.canonicalURL($0.url).absoluteString })
@@ -3987,12 +4082,16 @@ public struct ToolLoop {
         return descriptor(named: "music_download_history_clean", in: descriptors) ?? resolved
     }
 
-    private static func effectiveToolTimeout(_ descriptor: ToolDescriptor, requested: TimeInterval) -> TimeInterval {
+    static func effectiveToolTimeout(_ descriptor: ToolDescriptor, requested: TimeInterval) -> TimeInterval {
         max(0.1, min(requested, descriptor.executionProfile.timeout))
     }
 
-    private static func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
-        let gate = TimeoutGate<T>()
+    static func withTimeout<T: Sendable>(
+        _ seconds: TimeInterval,
+        onInterruption: @escaping @Sendable () -> Void = {},
+        _ body: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let gate = TimeoutGate<T>(onInterruption: onInterruption)
         return try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
@@ -4024,10 +4123,15 @@ public struct ToolLoop {
 /// 非协作工具结果会被丢弃；写操作在 Runner 中相应标记为 indeterminate。
 private final class TimeoutGate<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
+    private let onInterruption: @Sendable () -> Void
     private var continuation: CheckedContinuation<Value, Error>?
     private var operation: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
     private var callerCancelled = false
+
+    init(onInterruption: @escaping @Sendable () -> Void) {
+        self.onInterruption = onInterruption
+    }
 
     func install(_ continuation: CheckedContinuation<Value, Error>) {
         lock.lock()
@@ -4065,7 +4169,10 @@ private final class TimeoutGate<Value: Sendable>: @unchecked Sendable {
         self.timeout = nil
         lock.unlock()
         timeout?.cancel()
-        if cancellingOperation { operation?.cancel() }
+        if cancellingOperation, continuation != nil {
+            onInterruption()
+            operation?.cancel()
+        }
         continuation?.resume(with: result)
     }
 
@@ -4079,6 +4186,7 @@ private final class TimeoutGate<Value: Sendable>: @unchecked Sendable {
         self.operation = nil
         self.timeout = nil
         lock.unlock()
+        onInterruption()
         operation?.cancel()
         timeout?.cancel()
         continuation?.resume(throwing: CancellationError())

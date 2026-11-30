@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import AVFoundation
 import AudioToolbox
+import Combine
 import Domain
 import Foundation
 import MusicHaptics
@@ -78,6 +79,21 @@ public final class AVFoundationPlaybackEngine: PlaybackControlling {
     public init() {}
 
     public func state() -> PlaybackState { playbackState }
+
+    package var receiptGeneration: Int { playGeneration }
+    package let receiptUpdates = PassthroughSubject<Void, Never>()
+
+    /// Assistant receipts use the current AVPlayer item and transport state.
+    /// The UI may report playing as soon as it requests AVPlayer.play().
+    package func confirmsPlayback(of track: Track, in expected: PlaybackState) -> Bool {
+        guard currentTrack?.isSame(as: track) == true,
+              let player = avPlayer, let item = player.currentItem, item === endObservedItem else { return false }
+        switch expected {
+        case .playing: return player.timeControlStatus == .playing
+        case .paused: return playbackState == .paused && player.timeControlStatus == .paused
+        default: return false
+        }
+    }
 
     /// Internal test seam for the audio-fidelity invariant. Music Haptics is
     /// a sidecar and must never replace the URL consumed by AVPlayer.
@@ -612,6 +628,7 @@ public final class AVFoundationPlaybackEngine: PlaybackControlling {
 
     private func setPlaybackState(_ state: PlaybackState) {
         playbackState = state
+        receiptUpdates.send()
         let timingState: PlaybackTimingState? = switch state {
         case .buffering: .buffering
         case .playing: .playing

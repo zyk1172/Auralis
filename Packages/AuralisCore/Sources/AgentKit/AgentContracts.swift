@@ -252,6 +252,7 @@ public struct ToolResult: Sendable {
     /// so the model/runtime can decide whether repair or retry is appropriate
     /// without parsing user-facing prose.
     public let failure: ToolFailureEnvelope?
+    public let mutationReceipt: AgentMutationResult.State?
 
     public init(
         call: ToolCall,
@@ -264,7 +265,8 @@ public struct ToolResult: Sendable {
         presentationRole: ToolPresentationRole = .none,
         hasIndeterminateSideEffect: Bool = false,
         trustLevel: AIContentTrustLevel = .trustedTool,
-        failure: ToolFailureEnvelope? = nil
+        failure: ToolFailureEnvelope? = nil,
+        mutationReceipt: AgentMutationResult.State? = nil
     ) {
         self.call = call
         self.permission = permission
@@ -277,6 +279,7 @@ public struct ToolResult: Sendable {
         self.hasIndeterminateSideEffect = hasIndeterminateSideEffect
         self.trustLevel = trustLevel
         self.failure = failure
+        self.mutationReceipt = mutationReceipt
     }
 }
 
@@ -284,20 +287,37 @@ public struct ToolResult: Sendable {
 /// 无法确认的情况，绝不能被映射为工具成功。
 public struct AgentMutationResult: Sendable, Equatable {
     public enum State: String, Sendable, Equatable {
+        case submitted
         case confirmed
         case failed
         case indeterminate
+
+        var statusText: String {
+            switch self {
+            case .submitted: "已提交，正在核验"
+            case .confirmed: "已确认生效"
+            case .failed: "失败"
+            case .indeterminate: "结果未知"
+            }
+        }
     }
 
     public let state: State
     public let summary: String
+    public let verifiedPlaylist: Playlist?
+    public let hasPartialSideEffect: Bool
 
-    public init(state: State, summary: String) {
+    public init(state: State, summary: String, verifiedPlaylist: Playlist? = nil, hasPartialSideEffect: Bool = false) {
         self.state = state
         self.summary = summary
+        self.verifiedPlaylist = verifiedPlaylist
+        self.hasPartialSideEffect = hasPartialSideEffect
     }
 
-    public static func confirmed(_ summary: String) -> Self { .init(state: .confirmed, summary: summary) }
+    public static func submitted(_ summary: String) -> Self { .init(state: .submitted, summary: summary) }
+    public static func confirmed(_ summary: String, playlist: Playlist? = nil) -> Self {
+        .init(state: .confirmed, summary: summary, verifiedPlaylist: playlist)
+    }
     public static func failed(_ summary: String) -> Self { .init(state: .failed, summary: summary) }
     public static func indeterminate(_ summary: String) -> Self { .init(state: .indeterminate, summary: summary) }
     public var succeeded: Bool { state == .confirmed }
@@ -335,6 +355,9 @@ public protocol AgentBridge: Sendable {
     func playServerTrack(globalID: GlobalID) async -> Bool
     func playAlbum(globalID: GlobalID) async -> Bool
     func playPlaylist(globalID: GlobalID) async -> Bool
+    func playTrackWithReceipt(globalID: GlobalID) async -> AgentMutationResult
+    func playAlbumWithReceipt(globalID: GlobalID) async -> AgentMutationResult
+    func playPlaylistWithReceipt(globalID: GlobalID) async -> AgentMutationResult
     func playRandom(limit: Int) async -> AgentMutationResult
     func pause() async -> AgentMutationResult
     func resume() async -> AgentMutationResult
@@ -365,6 +388,7 @@ public protocol AgentBridge: Sendable {
 
     // Playlist
     func createPlaylist(name: String) async -> GlobalID?
+    func createPlaylistWithReceipt(name: String) async -> (GlobalID?, AgentMutationResult)
     func renamePlaylist(globalID: GlobalID, name: String) async -> AgentMutationResult
     func addTracksToPlaylist(playlistGID: GlobalID, trackGIDs: [GlobalID]) async -> AgentMutationResult
     func removeTracksFromPlaylist(playlistGID: GlobalID, atIndices: [Int]) async -> AgentMutationResult
@@ -400,6 +424,21 @@ public protocol AgentBridge: Sendable {
 public extension AgentBridge {
     func serverSearch(query: String, limit: Int) async -> [Track] { [] }
     func playServerTrack(globalID: GlobalID) async -> Bool { false }
+    func playTrackWithReceipt(globalID: GlobalID) async -> AgentMutationResult {
+        if await playTrack(globalID: globalID) { return .confirmed("开始播放") }
+        if await playServerTrack(globalID: globalID) { return .confirmed("开始播放（服务器在线流播）") }
+        return .failed("未找到可播放的歌曲")
+    }
+    func playAlbumWithReceipt(globalID: GlobalID) async -> AgentMutationResult {
+        await playAlbum(globalID: globalID) ? .confirmed("开始播放专辑") : .failed("未找到该专辑中的可播放歌曲")
+    }
+    func playPlaylistWithReceipt(globalID: GlobalID) async -> AgentMutationResult {
+        await playPlaylist(globalID: globalID) ? .confirmed("开始播放歌单") : .failed("未找到该歌单中的可播放歌曲")
+    }
+    func createPlaylistWithReceipt(name: String) async -> (GlobalID?, AgentMutationResult) {
+        guard let id = await createPlaylist(name: name) else { return (nil, .failed("创建歌单失败")) }
+        return (id, .confirmed("已创建歌单"))
+    }
     func playNext(globalIDs: [GlobalID]) async -> AgentMutationResult {
         .failed("播放器桥接未实现批量下一首")
     }

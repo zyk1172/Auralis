@@ -4,12 +4,16 @@
 package com.auralis.core.ai
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 // ---------------------------------------------------------------------------
 // AgentTool 层：Swift `AgentToolkit / AgentToolRegistry / ToolLoop` 的语义对齐子集。
@@ -29,6 +33,14 @@ enum class ToolSideEffect { ReadOnly, Write }
 /** 二次确认策略：仅 Destructive 在副作用执行前挂起等待 UI 批准。 */
 enum class ToolConfirmationPolicy { None, Destructive }
 
+enum class ToolExecutionProfile(val timeoutMillis: Long) {
+    LocalRead(30_000),
+    LocalOperation(90_000),
+    NetworkRead(150_000),
+    NetworkWrite(240_000),
+    Workflow(600_000),
+}
+
 /** 需要 UI 确认的不可逆操作描述（标题/正文，按钮「批准并执行」/「取消」）。 */
 data class OperationConfirmation(
     val title: String,
@@ -44,6 +56,11 @@ data class AgentToolDescriptor(
     val confirmationPolicy: ToolConfirmationPolicy = ToolConfirmationPolicy.None,
     /** AI-12：结果回灌模型前按此披露类别投影（受限类别只回元信息/计数）。 */
     val disclosureCategory: AiPrivacyCategory? = null,
+    val executionProfile: ToolExecutionProfile = if (sideEffect == ToolSideEffect.ReadOnly) {
+        ToolExecutionProfile.LocalRead
+    } else {
+        ToolExecutionProfile.LocalOperation
+    },
 )
 
 /** 最小授权上下文：来自原始用户请求的授权 canonical operation 集合。 */
@@ -65,10 +82,55 @@ class ToolExecutionFailure(
 class UnknownToolException(val operation: String) :
     Exception("未知工具: $operation")
 
+class ToolExecutionTimedOut : Exception("操作超出工具等待上限，实际结果尚无法确认。")
+
+enum class AgentOperationState(val statusText: String) {
+    Submitted("已提交，正在核验"),
+    Confirmed("已确认生效"),
+    Failed("失败"),
+    Unknown("结果未知"),
+}
+
+data class AgentOperationReceipt(
+    val state: AgentOperationState,
+    val summary: String,
+    val payload: String? = null,
+    val blocksRepeat: Boolean = state == AgentOperationState.Unknown,
+) {
+    val confirmed: Boolean get() = state == AgentOperationState.Confirmed
+    val message: String get() = if (state == AgentOperationState.Unknown) "结果未知：$summary" else summary
+
+    companion object {
+        fun confirmed(summary: String, payload: String? = null) = AgentOperationReceipt(AgentOperationState.Confirmed, summary, payload)
+        fun failed(summary: String, blocksRepeat: Boolean = false) =
+            AgentOperationReceipt(AgentOperationState.Failed, summary, blocksRepeat = blocksRepeat)
+        fun unknown(summary: String) = AgentOperationReceipt(AgentOperationState.Unknown, summary)
+    }
+}
+
+data class AgentToolExecution(val result: String, val receipt: AgentOperationReceipt? = null)
+
+class AgentOperationContext internal constructor(
+    private val report: suspend (AgentOperationReceipt) -> Unit,
+) {
+    internal var wasSubmitted = false
+        private set
+
+    suspend fun submitted(summary: String) {
+        currentCoroutineContext().ensureActive()
+        if (!wasSubmitted) {
+            wasSubmitted = true
+            report(AgentOperationReceipt(AgentOperationState.Submitted, summary))
+        }
+        currentCoroutineContext().ensureActive()
+    }
+}
+
 /** 注册表：模型可见工具在此集中登记，执行是唯一副作用边界。 */
 class AgentToolRegistry {
     private val tools = LinkedHashMap<String, AgentToolDescriptor>()
     private val executors = LinkedHashMap<String, suspend (Map<String, JsonElement>) -> String>()
+    private val operations = LinkedHashMap<String, suspend AgentOperationContext.(Map<String, JsonElement>) -> AgentOperationReceipt>()
 
     fun register(
         descriptor: AgentToolDescriptor,
@@ -76,6 +138,17 @@ class AgentToolRegistry {
     ) {
         tools[descriptor.name] = descriptor
         executors[descriptor.name] = executor
+        operations.remove(descriptor.name)
+    }
+
+    fun registerOperation(
+        descriptor: AgentToolDescriptor,
+        executor: suspend AgentOperationContext.(Map<String, JsonElement>) -> AgentOperationReceipt,
+    ) {
+        require(descriptor.sideEffect == ToolSideEffect.Write)
+        tools[descriptor.name] = descriptor
+        operations[descriptor.name] = executor
+        executors.remove(descriptor.name)
     }
 
     fun descriptors(): List<AgentToolDescriptor> = tools.values.toList()
@@ -95,13 +168,27 @@ class AgentToolRegistry {
         name: String,
         arguments: AiJsonValue,
         authorization: SideEffectAuthorizationContext,
+        timeoutMillis: Long? = null,
         confirm: suspend (OperationConfirmation) -> Boolean = { true },
     ): String {
+        val execution = executeWithReceipt(name, arguments, authorization, timeoutMillis, confirm = confirm)
+        val receipt = execution.receipt
+        if (receipt != null && !receipt.confirmed) throw ToolExecutionFailure(name, receipt.message)
+        return execution.result
+    }
+
+    suspend fun executeWithReceipt(
+        name: String,
+        arguments: AiJsonValue,
+        authorization: SideEffectAuthorizationContext,
+        timeoutMillis: Long? = null,
+        onSubmission: suspend (AgentOperationReceipt) -> Unit = {},
+        confirm: suspend (OperationConfirmation) -> Boolean = { true },
+    ): AgentToolExecution {
         val descriptor = tools[name] ?: throw UnknownToolException(name)
         ToolArgumentValidator.validate(name, descriptor.parametersJson, arguments)?.let { reason ->
             throw MalformedToolArguments(name, reason)
         }
-        val executor = executors[name] ?: throw UnknownToolException(name)
         if (descriptor.sideEffect == ToolSideEffect.Write) {
             if (!authorization.allows(name)) throw ToolExecutionDenied(name)
             if (descriptor.confirmationPolicy == ToolConfirmationPolicy.Destructive) {
@@ -119,8 +206,38 @@ class AgentToolRegistry {
                 }
             }
         }
-        // 校验通过后根必是 object（validate 已拒绝非 object 根）。
-        return executor((arguments as? JsonObject) ?: emptyMap())
+        // Waiting for the user's decision is outside the execution deadline.
+        currentCoroutineContext().ensureActive()
+        val args = (arguments as? JsonObject) ?: emptyMap()
+        val limit = minOf(timeoutMillis ?: Long.MAX_VALUE, descriptor.executionProfile.timeoutMillis)
+        val operation = operations[name]
+        if (operation != null) {
+            val context = AgentOperationContext(onSubmission)
+            val receipt = try {
+                withTimeoutOrNull(limit) { operation(context, args) } ?: if (context.wasSubmitted) {
+                    AgentOperationReceipt.unknown("提交后未在该操作的等待上限内收到确认，请先查询核验。")
+                } else {
+                    AgentOperationReceipt.failed("准备阶段超出该操作的等待上限，操作未提交。")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (context.wasSubmitted) {
+                    AgentOperationReceipt.unknown("操作提交后未能核验，请先查询实际状态。")
+                } else {
+                    val reason = when (error) {
+                        is ToolExecutionFailure, is IllegalArgumentException -> error.message
+                        else -> null
+                    }
+                    AgentOperationReceipt.failed(reason ?: "操作准备失败，操作未提交。")
+                }
+            }
+            return AgentToolExecution(receipt.payload ?: receipt.message, receipt)
+        }
+        val executor = executors[name] ?: throw UnknownToolException(name)
+        val result = if (timeoutMillis == null) executor(args)
+            else withTimeoutOrNull(limit) { executor(args) } ?: throw ToolExecutionTimedOut()
+        return AgentToolExecution(result)
     }
 }
 
@@ -151,8 +268,12 @@ sealed interface AgentRunEvent {
     /** AI-08：流式思考增量；只瞬态展示，绝不持久化。 */
     data class ReasoningDelta(val text: String) : AgentRunEvent
     data class ToolInvoked(val call: AiToolCall) : AgentRunEvent
-    data class ToolCompleted(val call: AiToolCall, val result: String) : AgentRunEvent
+    data class ToolCompleted(
+        val call: AiToolCall, val result: String, val executed: Boolean = true, val receipt: AgentOperationReceipt? = null,
+    ) : AgentRunEvent
+    data class OperationReceipt(val call: AiToolCall, val receipt: AgentOperationReceipt) : AgentRunEvent
     data class ToolDenied(val call: AiToolCall, val reason: String) : AgentRunEvent
+    data class Recovering(val reason: String) : AgentRunEvent
     data object Finished : AgentRunEvent
 }
 
@@ -161,7 +282,7 @@ sealed interface AgentRunEvent {
  * 1. 请求模型 → 若返回 tool_calls：逐个经注册表执行（fail-closed），
  *    assistant(tool_calls) + tool(结果) 回灌，再次请求；
  * 2. 无 tool_calls（finish_reason=stop）→ 收敛，返回最终文本；
- * 3. maxRounds 保护；Provider 流式/非流式由 [AiProvider] 自身投影处理。
+ * 3. 新证据推进任务，重复或失败的工具结果触发替代路径，连续没有进展时结束。
  *
  * 注意：循环本身是纯逻辑、无 UI；运行权/会话隔离（迟到 runID 丢弃）
  * 由上层 AgentCoordinator 负责。
@@ -169,9 +290,9 @@ sealed interface AgentRunEvent {
 class AgentToolLoop(
     private val provider: AiProvider,
     private val registry: AgentToolRegistry,
-    private val maxRounds: Int = 8,
-    private val roundTimeoutMillis: Long = 360_000,
-    private val toolTimeoutMillis: Long = 360_000,
+    private val maxRounds: Int = Int.MAX_VALUE,
+    private val roundTimeoutMillis: Long = 600_000,
+    private val toolTimeoutMillis: Long = ToolExecutionProfile.Workflow.timeoutMillis,
     /** AI-12：工具结果回灌模型前的披露权限（默认仅 metadata 开，与 Swift/设置一致）。 */
     private val privacyPermissions: AiPrivacyPermissions = AiPrivacyPermissions(),
 ) {
@@ -192,183 +313,302 @@ class AgentToolLoop(
         confirm: suspend (OperationConfirmation) -> Boolean = { true },
         onEvent: suspend (AgentRunEvent) -> Unit = {},
         reasoning: AiReasoningConfiguration? = null,
+        expectedSideEffect: ToolSideEffect? = null,
+        completingTools: Set<String> = emptySet(),
     ): AgentRunResult {
         val authorization = SideEffectAuthorizationContext(authorizeOperations)
         val messages = ArrayList<AiMessage>()
-        if (!systemPrompt.isNullOrBlank()) {
-            messages += AiMessage(AiMessage.Role.System, systemPrompt)
-        }
+        val tools = registry.descriptors().map { d ->
+            AiToolDefinition(d.name, d.description, d.parametersJson)
+        }.takeIf { provider.supportsToolCalling && it.isNotEmpty() }
+        val instructions = listOfNotNull(
+            systemPrompt?.takeIf { it.isNotBlank() },
+            "当前接口没有可执行工具。请明确说明无法执行操作请求，不得声称完成。".takeIf { tools == null },
+            "写操作只有在回执为已确认生效时才能报告成功。回执结果未知时先查询状态，避免重复执行。".takeIf { tools != null },
+        ).joinToString("\n")
+        if (instructions.isNotEmpty()) messages += AiMessage(AiMessage.Role.System, instructions)
         messages += history
         messages += AiMessage(AiMessage.Role.User, userText)
-        val writeOps = ArrayList<AiToolCall>()
+        val reads = HashSet<Pair<String, String>>()
+        val writes = LinkedHashMap<String, Pair<AiToolCall, String>>()
+        val receipts = LinkedHashMap<String, AgentOperationReceipt>()
+        val failedCalls = HashSet<String>()
+        val unverifiedWrites = HashSet<String>()
+        val disclosed = history.flatMap { it.disclosureCategories }.toMutableSet()
         var rounds = 0
         var lastModel = model
-        val indeterminateWrites = HashSet<String>()
-        val disclosed = history.flatMap { it.disclosureCategories }.toMutableSet()
+        var lastFailure: String? = null
+        var seenRelevantRead = false
+        var attemptedWrite = false
+        var askedForTool = false
+        var stalledRounds = 0
+
+        fun receiptReply(): String? = if (receipts.isEmpty()) null else buildList {
+            addAll(writes.values.map { it.second })
+            addAll(receipts.values.filter { !it.confirmed }.map { it.message })
+        }.joinToString("\n")
+
+        suspend fun finish(answer: String): AgentRunResult {
+            onEvent(AgentRunEvent.AssistantText(answer))
+            onEvent(AgentRunEvent.Finished)
+            return AgentRunResult(answer, rounds, lastModel, writes.values.map { it.first }, disclosed.toSet())
+        }
+
+        fun incomplete(reason: String): String = buildList {
+            if (writes.isNotEmpty()) {
+                add("已确认的操作：")
+                addAll(writes.values.map { it.second })
+            }
+            if (unverifiedWrites.any { receipts[it]?.state != AgentOperationState.Failed }) {
+                add("有写操作的实际结果尚无法确认，请先查询核验。")
+            }
+            add("无法完成本次请求。$reason")
+        }.joinToString("\n")
+
+        if (expectedSideEffect != null && tools == null) {
+            return finish(incomplete("当前模型接口没有可用的操作工具，也没有可直接执行的本地替代路径。"))
+        }
 
         while (rounds < maxRounds) {
+            currentCoroutineContext().ensureActive()
             rounds += 1
-            suspend fun requestRound(): AiCompletionResponse? = withTimeoutOrNull(roundTimeoutMillis) {
-                val tools = registry.descriptors().map { d ->
-                    AiToolDefinition(d.name, d.description, d.parametersJson)
-                }.takeIf { provider.supportsToolCalling }
-                // AI-08：发送前按输入预算原子裁剪最早的 tool call/result 组
-                // （schema 列表保持完整；预算 = 上下文窗口 - 输出预留 - schema 估算）。
-                val contextBudget = provider.capabilities.maxContextTokens -
-                    provider.capabilities.maxOutputTokens
-                if (contextBudget > 0) {
-                    ContextBudget.trimToolGroupsToBudget(
-                        messages = messages,
-                        toolSchemaTokens = ContextBudget.estimateTools(tools.orEmpty()),
-                        budgetTokens = contextBudget,
-                    )
-                }
-                val request = AiCompletionRequest(
-                    model = model,
-                    messages = messages.toList(),
-                    tools = tools,
-                    toolChoice = if (provider.capabilities.supportsToolChoice) {
-                        AiToolChoice.Auto
-                    } else {
-                        null
-                    },
-                    reasoning = reasoning,
-                    maxTokens = provider.capabilities.maxOutputTokens,
+            // Trim old tool calls and results together to preserve native protocol pairing.
+            val contextBudget = provider.capabilities.maxContextTokens - provider.capabilities.maxOutputTokens
+            if (contextBudget > 0) {
+                ContextBudget.trimToolGroupsToBudget(
+                    messages, ContextBudget.estimateTools(tools.orEmpty()), contextBudget,
                 )
-                requestStreaming(request, onEvent)
             }
-            val response = requestRound() ?: run {
-                onEvent(AgentRunEvent.Reasoning("模型响应已达到等待上限，正在尝试更短的路径继续。"))
-                messages += AiMessage(
-                    role = AiMessage.Role.User,
-                    content = "上一轮模型请求超时。请改用更短规划或已有本地查询完成原请求，不要重复同一路径。",
-                )
-                requestRound()
-            } ?: return AgentRunResult(
-                finalAnswer = "模型响应超时，换路径后仍未取得结果。本次任务未完成，可以稍后继续。",
-                rounds = rounds, model = lastModel, writeOperations = writeOps,
-                disclosureCategories = disclosed.toSet(),
-            ).also { onEvent(AgentRunEvent.Finished) }
+            val request = AiCompletionRequest(
+                model = model,
+                messages = messages.toList(),
+                tools = tools,
+                toolChoice = AiToolChoice.Auto.takeIf { tools != null && provider.capabilities.supportsToolChoice },
+                reasoning = reasoning,
+                maxTokens = provider.capabilities.maxOutputTokens,
+            )
+            val response = try {
+                requestModel(request, onEvent, showProvisionalText = expectedSideEffect == null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Preserve the provider error classification for the UI when
+                // there are no completed operations to report.
+                if (writes.isEmpty() && receipts.isEmpty() && unverifiedWrites.isEmpty()) throw error
+                return finish(incomplete("模型服务未能继续处理剩余步骤。"))
+            } ?: return finish(incomplete("流式和非流式请求均未在规定时间内得到可用结果。"))
+
             lastModel = response.model
-            val calls = if (response.termination.kind == AiStreamTerminationKind.Refused) emptyList() else response.toolCalls.orEmpty()
-            if (calls.isEmpty()) {
-                // 收敛：最终可见回答。
-                if (response.content.isNotEmpty()) {
-                    onEvent(AgentRunEvent.AssistantText(response.content))
-                }
-                onEvent(AgentRunEvent.Finished)
-                return AgentRunResult(
-                    finalAnswer = response.content,
-                    rounds = rounds,
-                    model = lastModel,
-                    writeOperations = writeOps,
-                    disclosureCategories = disclosed.toSet(),
-                )
+            if (response.termination.kind == AiStreamTerminationKind.Refused) {
+                return finish(receiptReply() ?: response.content.ifBlank { incomplete("模型明确拒绝了这项请求。") })
             }
-            // 回灌 assistant tool_calls 消息。
+            val calls = response.toolCalls.orEmpty().takeIf { tools != null }.orEmpty()
+            if (calls.isEmpty()) {
+                val answer = response.content.trim()
+                val missingResult = when (expectedSideEffect) {
+                    ToolSideEffect.Write -> writes.isEmpty() || (completingTools.isNotEmpty() &&
+                        writes.values.none { it.first.name in completingTools })
+                    ToolSideEffect.ReadOnly -> !seenRelevantRead
+                    null -> attemptedWrite && writes.isEmpty()
+                }
+                val verifiedReply = receiptReply()
+                if ((missingResult || (answer.isEmpty() && verifiedReply == null)) &&
+                    !askedForTool && unverifiedWrites.isEmpty() && tools != null
+                ) {
+                    askedForTool = true
+                    if (answer.isNotEmpty()) messages += AiMessage(AiMessage.Role.Assistant, answer)
+                    messages += AiMessage(AiMessage.Role.User, RECOVERY_INSTRUCTION)
+                    onEvent(AgentRunEvent.Recovering(lastFailure ?: "正在寻找可用工具或替代方法。"))
+                    continue
+                }
+                if (missingResult || unverifiedWrites.isNotEmpty() || (answer.isEmpty() && verifiedReply == null)) {
+                    return finish(incomplete(lastFailure ?: "没有取得所需的工具结果或可用答复。"))
+                }
+                return finish(verifiedReply ?: answer)
+            }
+
             messages += AiMessage(
                 role = AiMessage.Role.Assistant,
                 content = response.content,
                 toolCalls = calls,
                 continuation = response.continuation,
             )
-            // 逐个执行工具（可并行，但保留串行以稳定回灌顺序；顺序语义与 Swift 一致）。
+            var advanced = false
+            var batchSucceeded = true
             for (call in calls) {
+                currentCoroutineContext().ensureActive()
+                val descriptor = registry.descriptor(call.name)
+                val isWrite = descriptor?.sideEffect == ToolSideEffect.Write
+                if (isWrite) attemptedWrite = true
+                val signature = call.name + ":" + stableArguments(call.arguments)
+
+                fun feedback(content: String) {
+                    messages += AiMessage(AiMessage.Role.Tool, content, toolCallId = call.id, name = call.name)
+                }
+
+                suspend fun failure(reason: String, feedbackText: String = reason, receipt: AgentOperationReceipt? = null) {
+                    lastFailure = reason
+                    failedCalls += signature
+                    batchSucceeded = false
+                    if (receipt == null) onEvent(AgentRunEvent.ToolDenied(call, reason))
+                    else onEvent(AgentRunEvent.OperationReceipt(call, receipt))
+                    feedback(feedbackText)
+                }
+
                 onEvent(AgentRunEvent.ToolInvoked(call))
+                if (signature in unverifiedWrites) {
+                    failure("相同写操作结果未知，请先查询核验。", "tool_timeout: 上一次相同写操作结果未知，请先查询核验，不要重复执行。")
+                    continue
+                }
+                val completed = writes[signature]
+                if (completed != null) {
+                    onEvent(AgentRunEvent.ToolCompleted(call, completed.second, executed = false))
+                    feedback("相同操作已经执行成功，请根据已知结果继续。")
+                    continue
+                }
+                if (signature in failedCalls) {
+                    failure("相同调用已失败，请换用其它工具或方法。")
+                    continue
+                }
                 try {
-                    val isWrite = registry.descriptor(call.name)?.sideEffect == ToolSideEffect.Write
-                    val signature = call.name + ":" + call.rawArguments
-                    val result = if (signature in indeterminateWrites) {
-                        "tool_timeout: 上一次相同写操作结果未知，请先查询核验，不要重复执行。"
+                    val execution = registry.executeWithReceipt(
+                        call.name, call.arguments, authorization, toolTimeoutMillis,
+                        onSubmission = { onEvent(AgentRunEvent.OperationReceipt(call, it)) },
+                        confirm = confirm,
+                    )
+                    val receipt = execution.receipt
+                    if (receipt != null) receipts[signature] = receipt
+                    val category = descriptor?.disclosureCategory
+                    val result = execution.result
+                    val projected = AiPrivacyProjection.projectToolResult(category, result, privacyPermissions)
+                    if (receipt != null && !receipt.confirmed) {
+                        if (receipt.blocksRepeat) unverifiedWrites += signature
+                        failure(receipt.message, "${receipt.state.statusText} - $projected", receipt)
+                        continue
+                    }
+                    val summary = receipt?.summary ?: if (isWrite && objectResult(result) != null) {
+                        "${descriptor?.description?.trimEnd('。')}已完成。"
+                    } else result
+                    if (isWrite) {
+                        writes[signature] = call to summary
+                        failedCalls.clear()
+                        advanced = true
                     } else {
-                        val completed = withTimeoutOrNull(toolTimeoutMillis) {
-                            // AI-07：传原始结构化参数；畸形参数由执行边界统一拒绝，
-                            // 绝不 `?: emptyMap()` 放行成空调用。
-                            registry.execute(call.name, call.arguments, authorization, confirm)
-                        }
-                        if (completed == null) {
-                            if (isWrite) indeterminateWrites += signature
-                            if (isWrite) "tool_timeout: 操作超时，结果可能未知。请先查询核验，再选择其它路径。"
-                            else "tool_timeout: 查询超时，请换用其它可用查询路径继续原请求。"
-                        } else {
-                            if (isWrite) writeOps += call
-                            completed
+                        if (call.name !in discoveryTools && result.isNotBlank()) seenRelevantRead = true
+                        val evidence = readEvidence(call.name, result)
+                        if (evidence != null) {
+                            if (reads.add(call.name to evidence)) advanced = true
                         }
                     }
-                    onEvent(AgentRunEvent.ToolCompleted(call, result))
-                    // AI-12：只在发给模型的投影层按披露类别过滤；本地事件/ UI 不受限。
-                    val projected = AiPrivacyProjection.projectToolResult(
-                        registry.descriptor(call.name)?.disclosureCategory,
-                        result,
-                        privacyPermissions,
-                    )
-                    registry.descriptor(call.name)?.disclosureCategory?.let { category ->
-                        if (privacyPermissions.allows(category)) disclosed += category
-                    }
-                    messages += AiMessage(
-                        role = AiMessage.Role.Tool,
-                        content = projected,
-                        toolCallId = call.id,
-                        name = call.name,
-                    )
+                    onEvent(AgentRunEvent.ToolCompleted(call, result, receipt = receipt))
+                    if (category != null && privacyPermissions.allows(category)) disclosed += category
+                    feedback(if (receipt == null) projected else "${receipt.state.statusText} - $projected")
+                } catch (timeout: ToolExecutionTimedOut) {
+                    if (isWrite) unverifiedWrites += signature
+                    val reason = if (isWrite) "操作超时，结果尚无法确认。请先查询核验。"
+                        else "查询超出工具等待上限，请改用其它查询方式。"
+                    failure(reason, "tool_timeout: $reason")
                 } catch (malformed: MalformedToolArguments) {
-                    // AI-07：畸形参数不执行，回灌明确错误与期望格式让模型修正。
-                    onEvent(AgentRunEvent.ToolDenied(call, "参数格式错误，未执行"))
-                    val descriptor = registry.descriptor(call.name)
-                    messages += AiMessage(
-                        role = AiMessage.Role.Tool,
-                        content = "malformed_arguments: ${malformed.reason}。期望格式：" +
-                            "${ToolArgumentValidator.expectedFormat(descriptor?.parametersJson)}。" +
-                            "请按 schema 修正参数后重试，不要静默补全未知字段。",
-                        toolCallId = call.id,
-                        name = call.name,
+                    failure(
+                        "参数格式错误，未执行。",
+                        "malformed_arguments: ${malformed.reason}。期望格式：${ToolArgumentValidator.expectedFormat(descriptor?.parametersJson)}。",
                     )
                 } catch (denied: ToolExecutionDenied) {
-                    onEvent(AgentRunEvent.ToolDenied(call, "该操作未获你的授权（fail closed）"))
-                    messages += AiMessage(
-                        role = AiMessage.Role.Tool,
-                        content = "错误：写操作 ${call.name} 未获授权（fail closed）。请用可授权的表述重试。",
-                        toolCallId = call.id,
-                        name = call.name,
-                    )
-                } catch (failure: ToolExecutionFailure) {
-                    onEvent(AgentRunEvent.ToolDenied(call, failure.message ?: "用户取消"))
-                    messages += AiMessage(
-                        role = AiMessage.Role.Tool,
-                        content = "错误：${failure.message ?: "用户取消"}",
-                        toolCallId = call.id,
-                        name = call.name,
-                    )
+                    failure("该操作未获授权。")
+                } catch (denied: ToolExecutionFailure) {
+                    failure(denied.message ?: "操作未执行。")
                 } catch (unknown: UnknownToolException) {
-                    onEvent(AgentRunEvent.ToolDenied(call, "未知工具"))
-                    messages += AiMessage(
-                        role = AiMessage.Role.Tool,
-                        content = "错误：工具 ${call.name} 不存在。",
-                        toolCallId = call.id,
-                        name = call.name,
-                    )
+                    failure("当前没有模型请求的工具。", "工具 ${call.name} 不存在。请通过 tool_search 查找其它可用工具。")
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (e: Exception) {
-                    onEvent(AgentRunEvent.ToolDenied(call, e.message ?: "执行失败"))
-                    messages += AiMessage(
-                        role = AiMessage.Role.Tool,
-                        content = "错误：${e.message ?: "工具执行失败"}",
-                        toolCallId = call.id,
-                        name = call.name,
-                    )
+                } catch (error: IllegalArgumentException) {
+                    failure(error.message ?: "工具参数或执行条件不满足。")
+                } catch (error: Exception) {
+                    failure("工具未能完成操作，请改用其它可用路径。")
                 }
             }
+
+            if (batchSucceeded && unverifiedWrites.isEmpty() &&
+                completingTools.isNotEmpty() && writes.values.any { it.first.name in completingTools }
+            ) {
+                return finish(receiptReply() ?: writes.values.joinToString("\n") { it.second })
+            }
+            stalledRounds = if (advanced) 0 else stalledRounds + 1
+            if (stalledRounds >= 3) {
+                return finish(incomplete(lastFailure ?: "尝试其它方法后仍没有取得新结果。"))
+            }
+            if (stalledRounds == 1) {
+                onEvent(AgentRunEvent.Recovering(lastFailure ?: "这一步没有取得新结果，正在尝试其它工具。"))
+                messages += AiMessage(AiMessage.Role.User, RECOVERY_INSTRUCTION)
+            }
         }
-        // 达到 maxRounds：不静默截断，明确返回未收敛状态。
-        onEvent(AgentRunEvent.Finished)
-        return AgentRunResult(
-            finalAnswer = "已达到最大工具轮次（$maxRounds），任务未收敛。请精简请求或拆分步骤。",
-            rounds = rounds,
-            model = lastModel,
-            writeOperations = writeOps,
-            disclosureCategories = disclosed.toSet(),
+        return finish(incomplete("达到调用方设置的最大轮次，任务未收敛。"))
+    }
+
+    private fun objectResult(result: String): JsonObject? =
+        runCatching { json.parseToJsonElement(result) as? JsonObject }.getOrNull()
+
+    private fun stableArguments(value: JsonElement): String = when (value) {
+        is JsonObject -> value.toSortedMap().entries.joinToString(",", "{", "}") {
+            JsonPrimitive(it.key).toString() + ":" + stableArguments(it.value)
+        }
+        is JsonArray -> value.joinToString(",", "[", "]", transform = ::stableArguments)
+        else -> value.toString()
+    }
+
+    private fun readEvidence(tool: String, result: String): String? {
+        if (result.isBlank()) return null
+        val obj = objectResult(result) ?: return result
+        if ((obj["count"] as? JsonPrimitive)?.intOrNull == 0 ||
+            (obj["returned"] as? JsonPrimitive)?.intOrNull == 0
+        ) return null
+        val items = obj["items"] ?: obj["matches"] ?: obj["tags"]
+        if (items is JsonArray) {
+            if (items.isEmpty()) return null
+            return items.map { it.canonicalString() }.sorted().joinToString("\n")
+        }
+        // Tool catalog listings and identical results do not reset a stalled run.
+        if (tool in discoveryTools && obj.isEmpty()) return null
+        return obj.canonicalString()
+    }
+
+    private suspend fun requestModel(
+        request: AiCompletionRequest,
+        onEvent: suspend (AgentRunEvent) -> Unit,
+        showProvisionalText: Boolean,
+    ): AiCompletionResponse? {
+        val planningTimeout = if (request.reasoning?.enabled == true) 600_000L else 360_000L
+        val response = try {
+            withTimeoutOrNull(minOf(roundTimeoutMillis, planningTimeout)) {
+                requestStreaming(request, onEvent, showProvisionalText)
+            }
+        } catch (error: AiProviderException) {
+            if (!error.retryable) throw error
+            null
+        }
+        if (response != null && (response.content.isNotBlank() || !response.toolCalls.isNullOrEmpty() ||
+                response.termination.kind == AiStreamTerminationKind.Refused)
+        ) return response
+
+        onEvent(AgentRunEvent.Recovering("模型的流式响应未得到可用结果，正在尝试非流式请求。"))
+        val reasoningOnly = !response?.reasoning.isNullOrBlank()
+        val next = request.copy(
+            messages = request.messages + AiMessage(AiMessage.Role.User, RECOVERY_INSTRUCTION),
+            tools = if (reasoningOnly) null else request.tools,
+            toolChoice = if (reasoningOnly) null else request.toolChoice,
+            reasoning = AiReasoningConfiguration(mode = AiReasoningMode.Disabled),
         )
+        return withTimeoutOrNull(minOf(roundTimeoutMillis, 180_000L)) {
+            provider.complete(next).let { recovered ->
+                recovered.termination.requireComplete()
+                if (reasoningOnly) recovered.copy(toolCalls = null) else recovered
+            }
+        }
+    }
+
+    private companion object {
+        val discoveryTools = setOf("tool_search", "capabilities_get")
+        const val RECOVERY_INSTRUCTION = "上一步没有取得可用结果。使用不同的可用工具或方法，不要重复已失败或已完成的操作。没有工具或可靠替代路径时，明确说明无法执行和原因。"
     }
 
     /**
@@ -380,6 +620,7 @@ class AgentToolLoop(
     private suspend fun requestStreaming(
         request: AiCompletionRequest,
         onEvent: suspend (AgentRunEvent) -> Unit,
+        showProvisionalText: Boolean,
     ): AiCompletionResponse {
         val answer = StringBuilder()
         val reasoningBuf = StringBuilder()
@@ -389,12 +630,12 @@ class AgentToolLoop(
         var outputTokens: Int? = null
         var continuation: AiProviderContinuation? = null
         var termination: AiStreamTermination? = null
-        provider.stream(request).collect { event ->
+        provider.stream(request).firstOrNull { event ->
             when (event) {
                 is AiStreamEvent.Started -> responseModel = event.model
                 is AiStreamEvent.AnswerDelta -> {
                     answer.append(event.text)
-                    onEvent(AgentRunEvent.AssistantTextDelta(event.text))
+                    if (showProvisionalText) onEvent(AgentRunEvent.AssistantTextDelta(event.text))
                 }
                 is AiStreamEvent.ReasoningDelta -> {
                     reasoningBuf.append(event.text)
@@ -402,7 +643,7 @@ class AgentToolLoop(
                 }
                 is AiStreamEvent.UnknownDelta -> {
                     answer.append(event.text)
-                    onEvent(AgentRunEvent.AssistantTextDelta(event.text))
+                    if (showProvisionalText) onEvent(AgentRunEvent.AssistantTextDelta(event.text))
                 }
                 is AiStreamEvent.ToolCall -> calls += event.call
                 is AiStreamEvent.Usage -> {
@@ -417,6 +658,7 @@ class AgentToolLoop(
                 }
                 AiStreamEvent.Completed -> termination = AiStreamTermination.chat(if (calls.isEmpty()) "stop" else "tool_calls")
             }
+            termination != null
         }
         val ended = termination ?: AiStreamTermination(AiStreamTerminationKind.Interrupted, "EOF")
         ended.requireComplete()

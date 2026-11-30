@@ -132,7 +132,7 @@ fun AssistantScreen(
         }
     }
 
-    val canSend = aiStatus.isLive && !run.isRunning && draft.isNotBlank()
+    val canSend = aiStatus.enabled && !run.isRunning && draft.isNotBlank()
 
     Box(modifier = modifier.fillMaxSize().background(colors.background)) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -249,7 +249,7 @@ fun AssistantScreen(
                     }
                 }
                 if (run.isRunning) {
-                    item(key = "running-status") { RunningStatusRow(run.phase) }
+                    item(key = "running-status") { RunningStatusRow(run.phase, run.detail) }
                     items(run.liveItems.size) { index ->
                         when (val item = run.liveItems[index]) {
                             is AssistantLiveItem.ToolStatus -> ToolStatusRow(item)
@@ -270,7 +270,7 @@ fun AssistantScreen(
                 onDraftChange = { draft = it },
                 canSend = canSend,
                 isRunning = run.isRunning,
-                aiAvailable = aiStatus.isLive,
+                assistantEnabled = aiStatus.enabled,
                 collapseProgress = collapseProgress,
                 onSend = {
                     isFollowingOutput = true
@@ -336,7 +336,7 @@ private fun AssistantInputDock(
     onDraftChange: (String) -> Unit,
     canSend: Boolean,
     isRunning: Boolean,
-    aiAvailable: Boolean,
+    assistantEnabled: Boolean,
     collapseProgress: Float,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -378,11 +378,11 @@ private fun AssistantInputDock(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .assistantTvFocus(RoundedCornerShape(10.dp), enabled = aiAvailable && !isRunning)
+                .assistantTvFocus(RoundedCornerShape(10.dp), enabled = assistantEnabled && !isRunning)
                 .clickable(
                     interactionSource = inputInteraction,
                     indication = null,
-                    enabled = aiAvailable && !isRunning,
+                    enabled = assistantEnabled && !isRunning,
                     onClick = { inputFocusRequester.requestFocus() },
                 ),
             contentAlignment = Alignment.CenterStart,
@@ -400,7 +400,7 @@ private fun AssistantInputDock(
                 value = draft,
                 onValueChange = onDraftChange,
                 singleLine = true,
-                enabled = aiAvailable && !isRunning,
+                enabled = assistantEnabled && !isRunning,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.primaryText),
                 cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier

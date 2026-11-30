@@ -2,6 +2,7 @@
 package com.auralis.feature.assistant
 
 import androidx.annotation.StringRes
+import com.auralis.core.ai.AgentOperationState
 import com.auralis.core.ai.AgentRunEvent
 import com.auralis.core.ai.AgentToolLoop
 import com.auralis.core.ai.AiProvider
@@ -9,6 +10,10 @@ import com.auralis.core.ai.AiProviderConfiguration
 import com.auralis.core.ai.AiProviderException
 import com.auralis.core.ai.AiProviderFactory
 import com.auralis.core.ai.AiProviderFailureKind
+import com.auralis.core.ai.AiToolCall
+import com.auralis.core.ai.SideEffectAuthorizationContext
+import com.auralis.core.ai.ToolExecutionFailure
+import com.auralis.core.ai.ToolExecutionTimedOut
 import com.auralis.core.ai.ToolSideEffect
 import com.auralis.core.data.graph.AuralisGraph
 import com.auralis.core.data.prefs.AiConnectionSettings
@@ -22,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 
 /** AI 可用状态（Header 绿/黄标的数据源）。 */
 data class AssistantAiStatus(
@@ -198,145 +204,200 @@ class AssistantCoordinator(
     fun send(draft: String) {
         val text = draft.trim()
         if (text.isEmpty() || isRunning) return
-        runJob?.cancel()
-        runJob = scope.launch { runSend(text) }
+        startRun(text, newSession = false)
+    }
+
+    private fun startRun(text: String, newSession: Boolean) {
+        val runId = UUID.randomUUID().toString()
+        val selectedSession = _activeSessionId.value
+        currentRunId = runId
+        _lastError.value = null
+        _run.value = AssistantRunPresentation(running = true)
+        runJob = scope.launch {
+            runSend(text, runId, if (newSession) null else selectedSession)
+        }
     }
 
     fun stop() {
+        if (currentRunId == null) return
+        currentRunId = null
         runJob?.cancel()
-        if (currentRunId != null) {
-            currentRunId = null
-            _run.value = AssistantRunPresentation()
-            _confirm.value = null
-            confirmDeferred?.complete(false)
-            confirmDeferred = null
-        }
+        _run.value = AssistantRunPresentation()
+        _consent.value = null
+        _confirm.value = null
+        consentDeferred?.complete(ConsentChoice.Cancel)
+        confirmDeferred?.complete(false)
+        consentDeferred = null
+        confirmDeferred = null
+        _lastError.value = stringRes(R.string.assistant_stopped)
     }
 
-    /**
-     * R4：播放页引导会话（由此继续播放 / 歌曲鉴赏）。
-     *
-     * 对齐 Swift `newSession() + cancelAssistant + send(intent)` 的组合语义：
-     * 1. 若正在运行先停止；
-     * 2. 创建**干净**新会话并激活（避免污染用户当前对话）；
-     * 3. 立刻把 [seed] 作为用户消息发送。
-     *
-     * 调用方（Shell）应先把界面切到 Assistant 分区，使 consent / 确认对话框可见。
-     * 内部用 [runSend] 同一路径，AI 关闭/未配置时错误照常落入 lastError。
-     */
+    /** A guided request owns the same cancellable job as a typed request. */
     fun startGuidedSession(seed: String) {
         if (isRunning) stop()
-        scope.launch {
-            createSessionFor(seed) // 同步在内存创建并激活；房间落盘
-            runSend(seed)
-        }
+        startRun(seed, newSession = true)
     }
 
     fun clearLastError() {
         _lastError.value = null
     }
 
-    private suspend fun runSend(text: String) {
-        if (isRecommendationIndexRequest(text)) {
-            _lastError.value = "标签分类已移至设置，请在设置中管理后台分类任务。"
-            return
-        }
-        _lastError.value = null
-        val status = _aiStatus.value
-        val settings = prefs.aiConnectionValue()
-        if (!status.enabled) {
-            _lastError.value = stringRes(R.string.assistant_err_disabled)
-            return
-        }
-        if (!settings.isComplete) {
-            _lastError.value = stringRes(R.string.assistant_err_config_incomplete)
-            return
-        }
+    private suspend fun runSend(text: String, runId: String, selectedSession: String?) {
+        var sessionId: String? = null
+        try {
+            val targetSession = selectedSession?.takeIf { id -> _sessions.value.any { it.id == id } }
+                ?: createSessionFor(text)
+            sessionId = targetSession
+            if (_sessions.value.firstOrNull { it.id == targetSession }?.title?.isBlank() == true) {
+                updateSession(targetSession) { it.copy(title = text.take(28)) }
+            }
+            val userMessage = StoredAssistantMessage(StoredAssistantMessage.Role.User, text, System.currentTimeMillis())
+            store.appendMessage(targetSession, userMessage)
+            _sessions.value = _sessions.value.map { session ->
+                if (session.id == targetSession) {
+                    session.copy(messages = session.messages + userMessage, updatedAtMillis = System.currentTimeMillis())
+                } else session
+            }
+            pushActiveMessages()
 
-        // ---- 首次外发确认（允许一次 / 允许并记住 / 取消）----
-        // 语义（AI-12）：这是一次「允许把本地内容发给模型提供商」的总闸；
-        // 具体哪些类别（歌词/播放历史/收藏评分）可外发由
-        // AuralisPreferences 的 auralis.ai.privacy.* 类别开关细化
-        // （默认仅元数据开，与 Swift 一致），在执行链投影层生效。
-        if (!prefs.aiConsentGivenValue()) {
-            val choice = requestConsent(ConsentRequest(modelName = settings.model, detail = stringRes(R.string.assistant_consent_detail)))
-            when (choice) {
-                ConsentChoice.Cancel -> {
-                    _lastError.value = stringRes(R.string.assistant_err_no_permission)
+            if (isRecommendationIndexRequest(text)) {
+                appendAssistantMessage(targetSession, stringRes(R.string.assistant_index_in_settings))
+                return
+            }
+            if (!_aiStatus.value.enabled) {
+                appendAssistantMessage(targetSession, stringRes(R.string.assistant_err_disabled))
+                return
+            }
+
+            val localTool = directPlaybackTool(text)
+            if (localTool != null) {
+                val descriptor = host.registry().descriptor(localTool)
+                if (descriptor != null) {
+                    val call = AiToolCall("local-$runId", localTool, JsonObject(emptyMap()))
+                    handleRunEvent(runId, AgentRunEvent.ToolInvoked(call))
+                    val execution = host.registry().executeWithReceipt(
+                        call.name,
+                        call.arguments,
+                        SideEffectAuthorizationContext(setOf(localTool)),
+                        timeoutMillis = descriptor.executionProfile.timeoutMillis,
+                        onSubmission = { handleRunEvent(runId, AgentRunEvent.OperationReceipt(call, it)) },
+                    )
+                    val receipt = execution.receipt
+                    val event = if (receipt != null && !receipt.confirmed) {
+                        AgentRunEvent.OperationReceipt(call, receipt)
+                    } else AgentRunEvent.ToolCompleted(call, execution.result, receipt = receipt)
+                    handleRunEvent(runId, event)
+                    if (currentRunId == runId) appendAssistantMessage(targetSession, receipt?.message ?: execution.result)
                     return
                 }
-                ConsentChoice.AllowAndRemember -> prefs.setAiConsentGiven(true)
-                ConsentChoice.AllowOnce -> Unit
             }
-        }
 
-        // ---- 准备会话（标题为空则以首条消息命名）----
-        val sessionId = _activeSessionId.value ?: createSessionFor(text)
-        val session = _sessions.value.firstOrNull { it.id == sessionId } ?: return
-        if (session.title.isBlank()) {
-            updateSession(sessionId) { it.copy(title = text.take(28)) }
-        }
-        // 用户消息立即定稿落盘（对齐 Swift：用户消息发送即持久化）。
-        val userMessage = StoredAssistantMessage(StoredAssistantMessage.Role.User, text, System.currentTimeMillis())
-        store.appendMessage(sessionId, userMessage)
-        _sessions.value = _sessions.value.map { s ->
-            if (s.id == sessionId) s.copy(messages = s.messages + userMessage, updatedAtMillis = System.currentTimeMillis()) else s
-        }
-        pushActiveMessages()
+            val settings = prefs.aiConnectionValue()
+            if (!settings.isComplete) {
+                appendAssistantMessage(targetSession, stringRes(
+                    R.string.assistant_unable_to_complete, stringRes(R.string.assistant_err_config_incomplete),
+                ))
+                return
+            }
+            if (!prefs.aiConsentGivenValue()) {
+                val choice = requestConsent(
+                    ConsentRequest(modelName = settings.model, detail = stringRes(R.string.assistant_consent_detail)),
+                )
+                when (choice) {
+                    ConsentChoice.Cancel -> {
+                        if (currentRunId == runId) {
+                            appendAssistantMessage(targetSession, stringRes(R.string.assistant_err_no_permission))
+                        }
+                        return
+                    }
+                    ConsentChoice.AllowAndRemember -> prefs.setAiConsentGiven(true)
+                    ConsentChoice.AllowOnce -> Unit
+                }
+            }
 
-        // ---- 组装 Provider 并运行工具循环 ----
-        val runId = UUID.randomUUID().toString()
-        currentRunId = runId
-        _run.value = AssistantRunPresentation(running = true, phase = AssistantRunPhase.Connecting)
-        try {
             val provider = buildProvider(settings)
-            // AI-05：把当前会话（仅当前会话）的落盘消息投影为模型历史，
-            // 剔除刚追加的当前用户消息（它作为 userText 单独传递）；
-            // AI-12：投影与工具结果回灌都遵守披露类别权限。
             val permissions = with(AssistantHistoryProjection) {
                 prefs.aiPrivacyPermissionsValue().toAiPermissions()
             }
-            val historySource = _sessions.value.firstOrNull { it.id == sessionId }?.messages.orEmpty()
-            val history = AssistantHistoryProjection.modelMessages(
-                historySource.dropLast(1),
-                permissions,
-            )
-            val loop = AgentToolLoop(
-                provider,
-                host.registry(),
-                maxRounds = 8,
-                privacyPermissions = permissions,
-            )
+            val historySource = _sessions.value.firstOrNull { it.id == targetSession }?.messages.orEmpty()
+            val history = AssistantHistoryProjection.modelMessages(historySource.dropLast(1), permissions)
+            val (expectedSideEffect, completingTools) = requestedTools(text)
+            val loop = AgentToolLoop(provider, host.registry(), privacyPermissions = permissions)
             val result = loop.run(
                 systemPrompt = SYSTEM_PROMPT,
                 userText = text,
                 model = settings.model,
                 history = history,
-                authorizeOperations = writeToolNames,
+                authorizeOperations = if (expectedSideEffect == ToolSideEffect.ReadOnly) emptySet() else writeToolNames,
                 reasoning = if (settings.reasoningEnabled) com.auralis.core.ai.AiReasoningConfiguration() else null,
-
+                expectedSideEffect = expectedSideEffect,
+                completingTools = completingTools,
                 confirm = { confirmation ->
                     requestConfirm(runId, confirmation.title, confirmation.detail, destructive = true)
                 },
                 onEvent = { event -> handleRunEvent(runId, event) },
             )
-            if (currentRunId != runId) return // 迟到结果丢弃
-            appendAssistantMessage(sessionId, result.finalAnswer.trim(), result.disclosureCategories)
-            logActions(result.writeOperations)
-        } catch (c: CancellationException) {
-            // Chat cancellation is independent of the classification service.
-        } catch (e: AiProviderException) {
-            _lastError.value = describeProviderFailure(e)
-        } catch (e: Exception) {
-            _lastError.value = e.message ?: stringRes(R.string.assistant_err_request_failed)
+            if (currentRunId == runId) {
+                appendAssistantMessage(targetSession, result.finalAnswer, result.disclosureCategories)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (currentRunId == runId) {
+                val reason = when (error) {
+                    is AiProviderException -> describeProviderFailure(error)
+                    is ToolExecutionFailure, is ToolExecutionTimedOut, is IllegalArgumentException ->
+                        error.message ?: stringRes(R.string.assistant_err_request_failed)
+                    else -> stringRes(R.string.assistant_err_request_failed)
+                }
+                val reply = stringRes(R.string.assistant_unable_to_complete, reason)
+                val targetSession = sessionId
+                if (targetSession == null) {
+                    _lastError.value = reply
+                } else {
+                    try {
+                        appendAssistantMessage(targetSession, reply)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        _lastError.value = reply
+                    }
+                }
+            }
         } finally {
             if (currentRunId == runId) {
                 currentRunId = null
                 _run.value = AssistantRunPresentation()
+                _consent.value = null
                 _confirm.value = null
                 consentDeferred = null
+                confirmDeferred = null
             }
         }
+    }
+
+    private fun directPlaybackTool(text: String): String? = when (
+        text.lowercase().trim().trimEnd('。', '！', '!', '.')
+    ) {
+        "暂停", "暂停播放", "请暂停", "请暂停播放", "pause", "pause playback" -> "pause"
+        "继续播放", "请继续播放", "resume", "resume playback" -> "resume"
+        "下一首", "播放下一首", "请播放下一首", "next track", "next song" -> "next"
+        "上一首", "播放上一首", "请播放上一首", "previous track", "previous song" -> "previous"
+        else -> null
+    }
+
+    /** Recognize explicit requests for real tool evidence and simple terminal writes. */
+    private fun requestedTools(text: String): Pair<ToolSideEffect?, Set<String>> {
+        val command = text.lowercase()
+        if (instructionalQuestion.containsMatchIn(command)) return null to emptySet()
+        val groups = writeRequests.filter { it.first.containsMatchIn(command) }
+        if (groups.isNotEmpty()) {
+            val completingTools = if (groups.size == 1 && !compoundRequest.containsMatchIn(command)) {
+                groups.first().second
+            } else emptySet()
+            return ToolSideEffect.Write to completingTools
+        }
+        return if (readRequest.containsMatchIn(command)) ToolSideEffect.ReadOnly to emptySet() else null to emptySet()
     }
 
     private suspend fun createSessionFor(text: String): String {
@@ -394,12 +455,13 @@ class AssistantCoordinator(
 
     // ------------------------------------------------------------- run 事件
 
-    private fun handleRunEvent(runId: String, event: AgentRunEvent) {
+    private suspend fun handleRunEvent(runId: String, event: AgentRunEvent) {
         if (currentRunId != runId) return
         val current = _run.value
         when (event) {
             is AgentRunEvent.AssistantText -> _run.value = current.copy(
                 phase = AssistantRunPhase.Responding,
+                detail = null,
                 // 收敛定稿：移除流式半成品（定稿由 appendAssistantMessage 落盘并展示）。
                 liveItems = current.liveItems.filterNot { it is AssistantLiveItem.PartialText },
             )
@@ -431,6 +493,7 @@ class AssistantCoordinator(
             is AgentRunEvent.ToolInvoked -> {
                 _run.value = current.copy(
                     phase = AssistantRunPhase.Working,
+                    detail = null,
                     // 新一轮工具执行：上一轮的正文/思考半成品作废。
                     liveItems = current.liveItems.filterNot {
                         it is AssistantLiveItem.PartialText || it is AssistantLiveItem.Reasoning
@@ -441,7 +504,26 @@ class AssistantCoordinator(
                     ),
                 )
             }
-            is AgentRunEvent.ToolCompleted -> updateToolStatus(runId, event.call.name, AssistantLiveItem.ToolStatus.State.Succeeded)
+            is AgentRunEvent.ToolCompleted -> {
+                updateToolStatus(runId, event.call.name, AssistantLiveItem.ToolStatus.State.Succeeded, event.receipt?.message)
+                if (event.executed && event.call.name in writeToolNames) logActions(listOf(event.call), event.receipt?.summary)
+            }
+            is AgentRunEvent.OperationReceipt -> {
+                val status = when (event.receipt.state) {
+                    AgentOperationState.Submitted -> AssistantLiveItem.ToolStatus.State.Submitted
+                    AgentOperationState.Confirmed -> AssistantLiveItem.ToolStatus.State.Succeeded
+                    AgentOperationState.Failed -> AssistantLiveItem.ToolStatus.State.Denied
+                    AgentOperationState.Unknown -> AssistantLiveItem.ToolStatus.State.Unknown
+                }
+                updateToolStatus(runId, event.call.name, status, event.receipt.message)
+            }
+            is AgentRunEvent.Recovering -> _run.value = current.copy(
+                phase = AssistantRunPhase.Thinking,
+                detail = event.reason,
+                liveItems = current.liveItems.filterNot {
+                    it is AssistantLiveItem.PartialText || it is AssistantLiveItem.Reasoning
+                },
+            )
             is AgentRunEvent.ToolDenied -> updateToolStatus(runId, event.call.name, AssistantLiveItem.ToolStatus.State.Denied, event.reason)
             AgentRunEvent.Finished -> _run.value = _run.value.copy(phase = AssistantRunPhase.Responding)
         }
@@ -451,7 +533,8 @@ class AssistantCoordinator(
         if (currentRunId != runId) return
         val current = _run.value
         val items = current.liveItems.mapIndexed { _, item ->
-            if (item is AssistantLiveItem.ToolStatus && item.toolName == toolName && item.state == AssistantLiveItem.ToolStatus.State.Running) {
+            if (item is AssistantLiveItem.ToolStatus && item.toolName == toolName &&
+                (item.state == AssistantLiveItem.ToolStatus.State.Running || item.state == AssistantLiveItem.ToolStatus.State.Submitted)) {
                 AssistantLiveItem.ToolStatus(item.toolName, item.label, state, detail ?: item.detail)
             } else {
                 item
@@ -460,13 +543,13 @@ class AssistantCoordinator(
         _run.value = current.copy(liveItems = items)
     }
 
-    private suspend fun logActions(operations: List<com.auralis.core.ai.AiToolCall>) {
+    private suspend fun logActions(operations: List<com.auralis.core.ai.AiToolCall>, confirmedSummary: String? = null) {
         if (operations.isEmpty()) return
         val records = operations.map { call ->
             AssistantActionRecord(
                 id = UUID.randomUUID().toString(),
                 operation = call.name,
-                summary = toolLabel(call.name),
+                summary = confirmedSummary ?: toolLabel(call.name),
                 createdAtMillis = System.currentTimeMillis(),
                 reversible = call.name in AssistantToolHost.INVERSE_TOOL,
                 argumentsJson = call.rawArguments,
@@ -485,8 +568,10 @@ class AssistantCoordinator(
         return try {
             deferred.await()
         } finally {
-            _consent.value = null
-            consentDeferred = null
+            if (consentDeferred === deferred) {
+                _consent.value = null
+                consentDeferred = null
+            }
         }
     }
 
@@ -503,14 +588,17 @@ class AssistantCoordinator(
     }
 
     private suspend fun requestConfirm(runId: String, title: String, detail: String, destructive: Boolean): Boolean {
+        if (currentRunId != runId) return false
         _confirm.value = OperationConfirmRequest(runId = runId, title = title, detail = detail, destructive = destructive)
         val deferred = CompletableDeferred<Boolean>()
         confirmDeferred = deferred
         return try {
             deferred.await()
         } finally {
-            if (_confirm.value?.runId == runId) _confirm.value = null
-            confirmDeferred = null
+            if (confirmDeferred === deferred) {
+                _confirm.value = null
+                confirmDeferred = null
+            }
         }
     }
 
@@ -567,6 +655,7 @@ class AssistantCoordinator(
             maxContextTokens = settings.maxContextTokens,
             hasKnownContextWindow = false,
             usesStreaming = true,
+            timeoutMillis = 600_000,
             supportsToolCalling = settings.supportsToolCalling,
             supportsReasoningControl = true,
             reasoningDialect = runCatching { com.auralis.core.ai.AiReasoningDialect.valueOf(settings.reasoningDialect) }.getOrDefault(com.auralis.core.ai.AiReasoningDialect.Manual),
@@ -591,13 +680,37 @@ class AssistantCoordinator(
     }
 
     companion object {
+        private val instructionalQuestion = Regex("怎么|如何|怎样|是什么|how to|how do|what does")
+        private val compoundRequest = Regex("然后|之后|接着|同时|分别|以及|和|、|另外|并且|并播放|再播|再将|再把|两次|三次|\\band\\b|\\bthen\\b|after that|twice")
+        private val readRequest = Regex(
+            "正在播放什么|我的收藏|当前队列|播放队列|(?:列出|查看|查找|搜索|查询|推荐|有哪些).*(?:歌曲|专辑|歌单|曲库|音乐库|歌手|歌词)|" +
+                "list (?:my )?(?:songs|tracks|playlists)|search (?:my library|for (?:a song|a track))|now playing",
+        )
+        private val writeRequests = listOf(
+            Regex("^(?:请|帮我|给我|please )? *(?:播放(?!队列|列表|状态)|放一首|来一首|play )") to
+                setOf("playTrack", "playAlbum", "playPlaylist"),
+            Regex("暂停播放|继续播放|切到下一首|切到上一首|^pause\\b|^resume\\b") to
+                setOf("pause", "resume", "next", "previous"),
+            Regex("替换.*队列|覆盖.*队列|replace .*queue") to setOf("queue_replace"),
+            Regex("加入.*队列|追加.*队列|add .*to .*queue") to setOf("addToQueue"),
+            Regex("从.*队列移除|remove .*from .*queue") to setOf("queue_remove"),
+            Regex("保存.*队列.*歌单|队列.*存为歌单|save .*queue .*playlist") to setOf("queue_save_as_playlist"),
+            Regex("(?:新建|创建|生成).*歌单|create .*playlist") to setOf("createPlaylist", "recommendation_create_playlist"),
+            Regex("(?:重命名|改名).*歌单|rename .*playlist") to setOf("renamePlaylist"),
+            Regex("(?:删除|删掉).*歌单|delete .*playlist") to setOf("deletePlaylist"),
+            Regex("(?:添加|加入|放进|放到).*歌单|add .*to .*playlist") to setOf("addTracksToPlaylist"),
+            Regex("移除.*歌单|从.*歌单移除|remove .*from .*playlist") to setOf("removeTracksFromPlaylist"),
+            Regex("^(?:请|帮我)? *(?:收藏|取消收藏)|(?:un)?favorite (?:this|the)") to
+                setOf("likeTrack", "unlikeTrack", "favoriteAlbum", "unfavoriteAlbum"),
+            Regex("给.*(?:评分|打分)|设置评分|清除评分|rate (?:this|the)") to setOf("setRating", "clearRating"),
+        )
 
         private val SYSTEM_PROMPT = """
             你是 Auralis（本地音乐库）的 AI 助手，通过工具操作真实的音乐库数据。
             规则：
             1. 回答前优先调用工具查询真实数据，绝不编造不存在的歌曲/专辑/艺人/歌单；
             2. 只读工具（搜索/查询/歌词）可随时调用；
-            3. 写操作（播放、收藏、评分、歌单增删改）需要先向用户说明将执行的动作，再调用工具；
+            3. 用户明确要求操作时应调用真实工具，不能仅用文字承诺或声称已完成。缺少工具时如实说明，并在有可靠替代方法时使用它。工具失败后依据反馈改走其它路径，仍不可行时直接回复无法执行和原因。
             4. 破坏性操作（删除歌单等）会弹窗让用户批准；若工具返回"用户取消"或"未获授权"，如实告知用户结果，不要重试绕过；
             5. 涉及歌曲请标注歌手与专辑；列表过长时只展示前几条并说明总数；
             6. 使用简体中文，简洁直接。

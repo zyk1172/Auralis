@@ -93,11 +93,11 @@ public enum ToolExecutionProfile: String, Codable, Sendable, Hashable, CaseItera
 
     public var timeout: TimeInterval {
         switch self {
-        case .localFast: return 5
-        case .localHeavy: return 15
-        case .networkRead: return 30
-        case .networkMutation: return 45
-        case .workflow: return 180
+        case .localFast: return 30
+        case .localHeavy: return 90
+        case .networkRead: return 150
+        case .networkMutation: return 240
+        case .workflow: return 600
         }
     }
 }
@@ -401,7 +401,7 @@ extension ToolDescriptor {
     }
 
     public var executionProfile: ToolExecutionProfile {
-        if requiredSkillID != nil { return .workflow }
+        if requiredSkillID != nil || customToolID != nil { return .workflow }
         if permission == .readOnly {
             return networkAccess ? .networkRead : .localFast
         }

@@ -10,7 +10,7 @@ import com.auralis.core.opensubsonic.OpenSubsonicClient
 import com.auralis.core.opensubsonic.OpenSubsonicException
 
 /** 远端歌单操作失败（网络/协议/认证/只读）。本地目录保持不变，由 UI 回滚乐观状态。 */
-class PlaylistRemoteOperationException(cause: Throwable) :
+class PlaylistRemoteOperationException(cause: Throwable, val duringReadBack: Boolean = false) :
     IllegalStateException("远端歌单操作失败", cause)
 
 /**
@@ -34,7 +34,7 @@ class PlaylistCoordinator(
         val remote = try {
             client.playlist(playlist.id.value)
         } catch (e: OpenSubsonicException) {
-            throw PlaylistRemoteOperationException(e)
+            throw PlaylistRemoteOperationException(e, duringReadBack = true)
         }
         val merged = remote ?: playlist
         catalog.upsertPlaylist(merged)

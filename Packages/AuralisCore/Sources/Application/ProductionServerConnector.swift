@@ -898,6 +898,24 @@ public actor ProductionServerConnector: ServerConnecting {
         }
     }
 
+    /// 回读服务器歌单及其曲目顺序，以服务端的资源不存在回执区分删除和读取失败。
+    public func fetchPlaylistSnapshot(serverID: ServerID, playlistID: PlaylistID) async throws -> Playlist? {
+        guard let client = clients[serverID] else { throw ServerConnectionError.serverUnavailable }
+        do {
+            let detail = try await client.playlist(id: playlistID)
+            guard detail.playlist.id == playlistID else {
+                throw OpenSubsonicClientError.malformedResponse("返回了其他歌单")
+            }
+            var playlist = detail.playlist
+            playlist.trackIDs = detail.tracks.map(\.id)
+            return playlist
+        } catch let OpenSubsonicClientError.serverFailure(error) where error.code == 70 {
+            return nil
+        } catch OpenSubsonicClientError.server(code: 70, message: _) {
+            return nil
+        }
+    }
+
     /// 拉取歌单内的完整曲目列表（getPlaylist 单数端点）。失败时抛出（R15）。
     public func fetchPlaylistTracks(serverID: ServerID, playlistID: PlaylistID) async throws -> [Track] {
         guard let client = clients[serverID] else { throw ServerConnectionError.serverUnavailable }

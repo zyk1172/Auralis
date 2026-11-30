@@ -501,15 +501,22 @@ public final class AgentCoordinator: ObservableObject {
         if activeSessionID == nil {
             _ = await newSession()
         }
-        guard let sessionID = activeSessionID,
-              pendingConfirmation(for: sessionID) == nil,
-              runIDsBySession[sessionID] == nil
-        else { return "" }
+        let unavailable = String(localized: "助手未能启动这项请求，无法执行。", bundle: .module)
+        guard let sessionID = activeSessionID else { return unavailable }
+        guard pendingConfirmation(for: sessionID) == nil else {
+            return String(localized: "助手正在等待操作确认。请先在 Auralis 中处理这项确认。", bundle: .module)
+        }
+        guard runIDsBySession[sessionID] == nil else {
+            return String(localized: "助手正在处理此会话的上一项请求。", bundle: .module)
+        }
 
         // Capture both the session and its starting message count. The UI may
         // switch to another session while this run is awaiting the provider;
         // the return value must still come from the captured SessionStore row.
         let startCount = await sessionStore.session(sessionID)?.messages.count ?? 0
+        guard runIDsBySession[sessionID] == nil else {
+            return String(localized: "助手正在处理此会话的上一项请求。", bundle: .module)
+        }
         startRun(
             text: trimmed,
             provider: provider,
@@ -519,11 +526,12 @@ public final class AgentCoordinator: ObservableObject {
         )
         guard let startedRunID = runIDsBySession[sessionID],
               let task = runTasks[startedRunID]
-        else { return "" }
+        else { return unavailable }
         _ = await task.value
 
         let sessionMessages = await sessionStore.session(sessionID)?.messages ?? []
-        return Self.collectAssistantText(sessionMessages.dropFirst(startCount))
+        let reply = Self.collectAssistantText(sessionMessages.dropFirst(startCount))
+        return reply.isEmpty ? String(localized: "助手未取得可核验的结果，本次请求无法完成。", bundle: .module) : reply
     }
 
     /// 无界面入口（Siri / 快捷指令）返回给系统调用方的最终文本长度上限。
@@ -571,7 +579,8 @@ public final class AgentCoordinator: ObservableObject {
         // Settings takes effect without rebuilding the Coordinator.
         webRouter?.setConfiguredFullSearch(Self.configuredTavilyBackend())
         let aiSettings = AIConnectionSettings()
-        let resolvedProvider = provider ?? aiSettings.makeProvider()
+        let isDirectPlayback = ToolLoop.directPlaybackTool(for: trimmed) != nil
+        let resolvedProvider = provider ?? (isDirectPlayback ? nil : aiSettings.makeProvider(timeout: ToolLoop.extendedRoundTimeout))
         // 首次外发确认只对「从用户设置解析出的真实 provider」生效；注入的 provider
         // 仅用于测试（MockAIProvider / ScriptedAIProvider），不经过真实外发，无需确认。
         let needsFirstSendConsent = provider == nil && resolvedProvider != nil
@@ -1169,9 +1178,14 @@ public final class AgentCoordinator: ObservableObject {
     private static func failureSummary(in messages: ArraySlice<AgentChatMessage>) -> String? {
         for message in messages.reversed() where message.role == .assistant {
             for item in message.messages.reversed() {
-                if case let .error(text) = item {
+                switch item {
+                case let .error(text):
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty { return trimmed }
+                case let .text(text):
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+                default:
+                    break
                 }
             }
         }

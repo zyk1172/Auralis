@@ -122,12 +122,16 @@ internal fun StreamingTextBubble(text: String, modifier: Modifier = Modifier) {
 internal fun ToolStatusRow(item: AssistantLiveItem.ToolStatus, modifier: Modifier = Modifier) {
     val colors = LocalAuralisTheme.current.colors
     val iconColor = when (item.state) {
-        AssistantLiveItem.ToolStatus.State.Running -> colors.secondaryText
+        AssistantLiveItem.ToolStatus.State.Running,
+        AssistantLiveItem.ToolStatus.State.Submitted,
+        AssistantLiveItem.ToolStatus.State.Unknown -> colors.secondaryText
         AssistantLiveItem.ToolStatus.State.Succeeded -> colors.success
         AssistantLiveItem.ToolStatus.State.Denied -> colors.error
     }
     val icon = when (item.state) {
-        AssistantLiveItem.ToolStatus.State.Running -> Icons.Filled.Schedule
+        AssistantLiveItem.ToolStatus.State.Running,
+        AssistantLiveItem.ToolStatus.State.Submitted,
+        AssistantLiveItem.ToolStatus.State.Unknown -> Icons.Filled.Schedule
         AssistantLiveItem.ToolStatus.State.Succeeded -> Icons.Filled.Check
         AssistantLiveItem.ToolStatus.State.Denied -> Icons.Filled.Close
     }
@@ -162,10 +166,10 @@ internal fun ToolStatusRow(item: AssistantLiveItem.ToolStatus, modifier: Modifie
 
 /** 运行中阶段行（思考中/执行操作/正在回复 + ▌光标语义的静态提示）。 */
 @Composable
-internal fun RunningStatusRow(phase: AssistantRunPhase, modifier: Modifier = Modifier) {
+internal fun RunningStatusRow(phase: AssistantRunPhase, detail: String? = null, modifier: Modifier = Modifier) {
     val colors = LocalAuralisTheme.current.colors
     Text(
-        text = stringResource(phase.labelRes),
+        text = detail ?: stringResource(phase.labelRes),
         style = MaterialTheme.typography.bodyMedium,
         color = colors.secondaryText,
         modifier = modifier

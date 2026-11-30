@@ -73,7 +73,8 @@ public struct ToolRuntime {
                 code: "tool_timeout",
                 retryable: false,
                 safeDetails: ["indeterminate": .bool(descriptor.permission != .readOnly)]
-            )
+            ),
+            mutationReceipt: descriptor.permission == .readOnly ? nil : .indeterminate
         )
     }
 
@@ -258,7 +259,8 @@ public struct ToolRuntime {
         capabilityEnvironment: AgentCapabilityEnvironment? = nil,
         runID: UUID? = nil,
         callID: String? = nil,
-        metricsCollector: ToolMetricsCollector? = .shared
+        metricsCollector: ToolMetricsCollector? = .shared,
+        onMutationSubmitted: (@Sendable (AgentMutationResult) async -> Void)? = nil
     ) async -> ToolResult {
         let started = Date().timeIntervalSinceReferenceDate
         let discoveryStarted = started
@@ -275,28 +277,30 @@ public struct ToolRuntime {
         }
         let validationMilliseconds = milliseconds(since: validationStarted)
         let executorStarted = Date().timeIntervalSinceReferenceDate
-        let result = await execute(
-            call,
-            bridge: bridge,
-            catalog: catalog,
-            serverID: serverID,
-            systemService: systemService,
-            externalMusicService: externalMusicService,
-            privacyPermissions: privacyPermissions,
-            allowsLyrics: allowsLyrics,
-            allowsFavoritesAndRatings: allowsFavoritesAndRatings,
-            providerCapabilities: providerCapabilities,
-            webService: webService,
-            authorizationContext: authorizationContext,
-            activeSkillID: activeSkillID,
-            executionAuthority: executionAuthority,
-            executionLease: executionLease,
-            resourceLeaseRegistry: resourceLeaseRegistry,
-            recommendationIndexExecutionRegistry: recommendationIndexExecutionRegistry,
-            customToolRegistry: customToolRegistry,
-            availableToolDescriptors: availableToolDescriptors,
-            capabilityEnvironment: capabilityEnvironment
-        )
+        let result = await ToolExecutionContext.$onMutationSubmitted.withValue(onMutationSubmitted) {
+            await execute(
+                call,
+                bridge: bridge,
+                catalog: catalog,
+                serverID: serverID,
+                systemService: systemService,
+                externalMusicService: externalMusicService,
+                privacyPermissions: privacyPermissions,
+                allowsLyrics: allowsLyrics,
+                allowsFavoritesAndRatings: allowsFavoritesAndRatings,
+                providerCapabilities: providerCapabilities,
+                webService: webService,
+                authorizationContext: authorizationContext,
+                activeSkillID: activeSkillID,
+                executionAuthority: executionAuthority,
+                executionLease: executionLease,
+                resourceLeaseRegistry: resourceLeaseRegistry,
+                recommendationIndexExecutionRegistry: recommendationIndexExecutionRegistry,
+                customToolRegistry: customToolRegistry,
+                availableToolDescriptors: availableToolDescriptors,
+                capabilityEnvironment: capabilityEnvironment
+            )
+        }
         let executorMilliseconds = milliseconds(since: executorStarted)
         if result.success {
             // 披露登记：与 execute 内部一致的权限解析。结果被掩码（类别未允许）
@@ -341,36 +345,38 @@ public struct ToolRuntime {
         context: ToolExecutorContext,
         providerAllowsParallel: Bool,
         runID: UUID? = nil,
-        metricsCollector: ToolMetricsCollector? = .shared
+        metricsCollector: ToolMetricsCollector? = .shared,
+        toolTimeout: TimeInterval = ToolLoop.toolExecutionTimeout
     ) async -> [ToolResult] {
+        @Sendable func executeCall(_ call: ToolCall) async -> ToolResult {
+            await executeMeasured(
+                call,
+                bridge: context.bridge,
+                catalog: context.catalog,
+                serverID: context.serverID,
+                systemService: context.systemService,
+                externalMusicService: context.externalMusicService,
+                privacyPermissions: context.privacyPermissions,
+                allowsLyrics: context.allowsLyrics,
+                allowsFavoritesAndRatings: context.allowsFavoritesAndRatings,
+                providerCapabilities: context.providerCapabilities,
+                webService: context.webService,
+                authorizationContext: context.authorizationContext,
+                activeSkillID: context.activeSkillID,
+                executionAuthority: context.executionAuthority,
+                executionLease: context.executionLease,
+                resourceLeaseRegistry: context.resourceLeaseRegistry,
+                recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
+                customToolRegistry: context.customToolRegistry,
+                availableToolDescriptors: context.availableToolDescriptors,
+                capabilityEnvironment: context.capabilityEnvironment,
+                runID: runID,
+                callID: nil,
+                metricsCollector: metricsCollector
+            )
+        }
         guard calls.count > 1, providerAllowsParallel else {
-            return await calls.asyncMap { call in
-                await executeMeasured(
-                    call,
-                    bridge: context.bridge,
-                    catalog: context.catalog,
-                    serverID: context.serverID,
-                    systemService: context.systemService,
-                    externalMusicService: context.externalMusicService,
-                    privacyPermissions: context.privacyPermissions,
-                    allowsLyrics: context.allowsLyrics,
-                    allowsFavoritesAndRatings: context.allowsFavoritesAndRatings,
-                    providerCapabilities: context.providerCapabilities,
-                    webService: context.webService,
-                    authorizationContext: context.authorizationContext,
-                    activeSkillID: context.activeSkillID,
-                    executionAuthority: context.executionAuthority,
-                    executionLease: context.executionLease,
-                    resourceLeaseRegistry: context.resourceLeaseRegistry,
-                    recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
-                    customToolRegistry: context.customToolRegistry,
-                    availableToolDescriptors: context.availableToolDescriptors,
-                    capabilityEnvironment: context.capabilityEnvironment,
-                    runID: runID,
-                    callID: nil,
-                    metricsCollector: metricsCollector
-                )
-            }
+            return await calls.asyncMap { await executeCall($0) }
         }
 
         var descriptors: [ToolDescriptor?] = []
@@ -384,71 +390,32 @@ public struct ToolRuntime {
                 descriptors.append(await context.customToolRegistry.descriptor(named: call.name))
             }
         }
-        guard descriptors.allSatisfy({ descriptor in
-            guard let descriptor else { return false }
-            return descriptor.permission == .readOnly
+        let resolvedDescriptors = descriptors.compactMap { $0 }
+        guard resolvedDescriptors.count == calls.count,
+              resolvedDescriptors.allSatisfy({ descriptor in
+            descriptor.permission == .readOnly
                 && descriptor.parallelSafe
                 && !descriptor.confirmationPolicy.requiresExplicitUserApproval
         }) else {
-            return await calls.asyncMap { call in
-                await executeMeasured(
-                    call,
-                    bridge: context.bridge,
-                    catalog: context.catalog,
-                    serverID: context.serverID,
-                    systemService: context.systemService,
-                    externalMusicService: context.externalMusicService,
-                    privacyPermissions: context.privacyPermissions,
-                    allowsLyrics: context.allowsLyrics,
-                    allowsFavoritesAndRatings: context.allowsFavoritesAndRatings,
-                    providerCapabilities: context.providerCapabilities,
-                    webService: context.webService,
-                    authorizationContext: context.authorizationContext,
-                    activeSkillID: context.activeSkillID,
-                    executionAuthority: context.executionAuthority,
-                    executionLease: context.executionLease,
-                    resourceLeaseRegistry: context.resourceLeaseRegistry,
-                    recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
-                    customToolRegistry: context.customToolRegistry,
-                    availableToolDescriptors: context.availableToolDescriptors,
-                    capabilityEnvironment: context.capabilityEnvironment,
-                    runID: runID,
-                    callID: nil,
-                    metricsCollector: metricsCollector
-                )
-            }
+            return await calls.asyncMap { await executeCall($0) }
         }
 
         var indexedResults: [(Int, ToolResult)] = []
         indexedResults.reserveCapacity(calls.count)
         await withTaskGroup(of: (Int, ToolResult).self) { group in
             for (index, call) in calls.enumerated() {
+                let descriptor = resolvedDescriptors[index]
                 group.addTask {
-                    let result = await executeMeasured(
-                        call,
-                        bridge: context.bridge,
-                        catalog: context.catalog,
-                        serverID: context.serverID,
-                        systemService: context.systemService,
-                        externalMusicService: context.externalMusicService,
-                        privacyPermissions: context.privacyPermissions,
-                        allowsLyrics: context.allowsLyrics,
-                        allowsFavoritesAndRatings: context.allowsFavoritesAndRatings,
-                        providerCapabilities: context.providerCapabilities,
-                        webService: context.webService,
-                        authorizationContext: context.authorizationContext,
-                        activeSkillID: context.activeSkillID,
-                        executionAuthority: context.executionAuthority,
-                        executionLease: context.executionLease,
-                        resourceLeaseRegistry: context.resourceLeaseRegistry,
-                        recommendationIndexExecutionRegistry: context.recommendationIndexExecutionRegistry,
-                        customToolRegistry: context.customToolRegistry,
-                        availableToolDescriptors: context.availableToolDescriptors,
-                        capabilityEnvironment: context.capabilityEnvironment,
-                        runID: runID,
-                        callID: nil,
-                        metricsCollector: metricsCollector
-                    )
+                    let result: ToolResult
+                    do {
+                        result = try await ToolLoop.withTimeout(ToolLoop.effectiveToolTimeout(descriptor, requested: toolTimeout)) {
+                            await executeCall(call)
+                        }
+                    } catch is CancellationError {
+                        result = ToolResult(call: call, permission: descriptor.permission, success: false, summary: "已取消。")
+                    } catch {
+                        result = timeoutResult(call: call, descriptor: descriptor)
+                    }
                     return (index, result)
                 }
             }

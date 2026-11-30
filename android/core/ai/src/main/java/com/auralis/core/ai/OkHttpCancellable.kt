@@ -7,6 +7,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -43,8 +44,12 @@ internal suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutin
 }
 
 /** 协程已被取消且底层 Call 被打断时，把阻塞读的 IOException 归一化为取消。 */
-internal fun Call.rethrowAsCancellation(cause: Throwable) {
-    if (isCanceled()) throw CancellationException("请求已取消").apply { initCause(cause) }
+internal suspend fun Call.rethrowAsCancellation(cause: Throwable) {
+    // OkHttp also cancels its Call on transport timeout. Only a cancelled
+    // coroutine represents a cancelled turn.
+    if (isCanceled() && !currentCoroutineContext().isActive) {
+        throw CancellationException("请求已取消").apply { initCause(cause) }
+    }
 }
 
 /**

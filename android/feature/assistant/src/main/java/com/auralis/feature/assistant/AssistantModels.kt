@@ -66,7 +66,7 @@ sealed interface AssistantLiveItem {
         val state: State,
         val detail: String? = null,
     ) : AssistantLiveItem {
-        enum class State { Running, Succeeded, Denied }
+        enum class State { Running, Submitted, Succeeded, Denied, Unknown }
     }
 }
 
@@ -74,6 +74,7 @@ data class AssistantRunPresentation(
     val running: Boolean = false,
     val phase: AssistantRunPhase = AssistantRunPhase.Connecting,
     val liveItems: List<AssistantLiveItem> = emptyList(),
+    val detail: String? = null,
 ) {
     val isRunning: Boolean get() = running
 }

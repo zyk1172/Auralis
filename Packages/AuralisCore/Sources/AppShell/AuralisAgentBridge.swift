@@ -42,65 +42,92 @@ public final class AuralisAgentBridge: AgentBridge {
     // MARK: - Playback
 
     public func playTrack(globalID: GlobalID) async -> Bool {
-        guard let track = resolveTrack(globalID) else { return false }
-        guard permitsMutationCommit else { return false }
-        model.selectAndPlay(track)
-        return true
+        guard let track = await resolveTrackAnywhere(globalID) else { return false }
+        return await startPlayback(track, summary: "已开始播放").succeeded
     }
 
     /// 服务器曲目在线流播回退：本地目录还没有这首歌时，按服务器 ID 拉取（getSong + 补流地址）
     /// 后直接流式播放，不要求先下载/同步。播放是服务器在线流媒体，本地目录只是离线缓存。
     public func playServerTrack(globalID: GlobalID) async -> Bool {
-        guard let active = model.catalog.activeServerID, active == globalID.serverID else { return false }
-        guard let track = await coordinator.serverTrack(serverID: globalID.serverID, id: TrackID(rawValue: globalID.remoteID)) else { return false }
-        guard permitsMutationCommit else { return false }
-        model.selectAndPlay(track)
-        return true
+        await startServerTrack(globalID).succeeded
+    }
+
+    public func playTrackWithReceipt(globalID: GlobalID) async -> AgentMutationResult {
+        if let track = await resolveTrackAnywhere(globalID) {
+            return await startPlayback(track, summary: "已开始播放")
+        }
+        return await startServerTrack(globalID)
+    }
+
+    private func startServerTrack(_ id: GlobalID) async -> AgentMutationResult {
+        guard model.catalog.activeServerID == id.serverID,
+              let track = await coordinator.serverTrack(serverID: id.serverID, id: TrackID(rawValue: id.remoteID)),
+              model.catalog.activeServerID == id.serverID else {
+            return .failed("本地和当前服务器都未找到可播放的歌曲")
+        }
+        return await startPlayback(track, summary: "已开始播放服务器曲目")
     }
 
     public func playAlbum(globalID: GlobalID) async -> Bool {
-        let tracks = model.catalog.tracks.filter { $0.albumID.rawValue == globalID.remoteID }
-        guard !tracks.isEmpty else { return false }
-        guard permitsMutationCommit else { return false }
-        model.queue = tracks
-        model.selectAndPlay(tracks[0])
-        return true
+        await playAlbumWithReceipt(globalID: globalID).succeeded
+    }
+
+    public func playAlbumWithReceipt(globalID: GlobalID) async -> AgentMutationResult {
+        let tracks = model.catalog.tracks.filter { $0.serverID == globalID.serverID && $0.albumID.rawValue == globalID.remoteID }
+        guard let first = tracks.first else { return .failed("未找到该专辑中的可播放歌曲") }
+        return await startPlayback(first, queue: tracks, summary: "已开始播放专辑")
     }
 
     public func playPlaylist(globalID: GlobalID) async -> Bool {
-        guard let playlist = await playlistValue(globalID) else { return false }
+        await playPlaylistWithReceipt(globalID: globalID).succeeded
+    }
+
+    public func playPlaylistWithReceipt(globalID: GlobalID) async -> AgentMutationResult {
+        guard let playlist = await playlistValue(globalID) else { return .failed("未找到歌单") }
         let trackGIDs = playlist.trackIDs.map {
             GlobalID(serverID: playlist.serverID, remoteID: $0.rawValue)
         }
-        let tracks = await resolveTracksAnywhere(trackGIDs) ?? []
-        guard !tracks.isEmpty else { return false }
-        guard permitsMutationCommit else { return false }
-        model.queue = tracks
-        model.selectAndPlay(tracks[0])
-        return true
+        guard let tracks = await resolveTracksAnywhere(trackGIDs), let first = tracks.first else {
+            return .failed("未找到该歌单中的可播放歌曲")
+        }
+        return await startPlayback(first, queue: tracks, summary: "已开始播放歌单")
     }
 
     public func playRandom(limit: Int) async -> AgentMutationResult {
         guard permitsMutationCommit else { return revokedMutationResult }
+        let previousGeneration = model.receiptPlaybackEngine?.receiptGeneration
         let count = model.playRandom(limit: limit)
         guard count > 0 else { return .failed("没有可随机播放的歌曲") }
-        return .confirmed("已开始随机播放（\(count) 首）")
+        return await confirmPlayback(model.currentTrack, after: previousGeneration, summary: "已开始随机播放（\(count) 首）")
     }
 
     public func pause() async -> AgentMutationResult {
-        guard model.playbackState == .playing else { return .failed("当前没有正在播放的歌曲，未暂停") }
+        let track = model.currentTrack
+        if model.receiptPlaybackEngine?.confirmsPlayback(of: track, in: .paused) == true { return .confirmed("当前已暂停") }
+        guard [.playing, .buffering, .stalled].contains(model.playbackState) else {
+            return .failed("当前没有可暂停的播放")
+        }
         guard permitsMutationCommit else { return revokedMutationResult }
         model.pausePlayback()
-        return model.playbackState == .playing ? .failed("播放器未进入暂停状态") : .confirmed("已暂停")
+        return await confirmPlayback(track, state: .paused, summary: "已暂停")
     }
 
     public func resume() async -> AgentMutationResult {
-        guard model.currentTrack.id.rawValue != "placeholder", model.playbackState != .idle else {
+        let track = model.currentTrack
+        guard track.id.rawValue != "placeholder" else {
             return .failed("当前没有可继续播放的歌曲")
         }
         guard permitsMutationCommit else { return revokedMutationResult }
+        if model.receiptPlaybackEngine?.confirmsPlayback(of: track, in: .playing) == true { return .confirmed("当前已在播放") }
+        if case .failed = model.playbackState {
+            return await startPlayback(track, summary: "已继续播放")
+        }
+        guard model.playbackState == .idle || model.playbackState == .paused else {
+            // A pending play already owns the engine. Toggling it would pause instead.
+            return await confirmPlayback(track, submission: nil, summary: "已继续播放")
+        }
         model.resumePlayback()
-        return model.playbackState == .playing ? .confirmed("已继续播放") : .failed("播放器未能恢复播放")
+        return await confirmPlayback(track, summary: "已继续播放")
     }
 
     public func setShuffle(_ enabled: Bool) async -> AgentMutationResult {
@@ -160,41 +187,95 @@ public final class AuralisAgentBridge: AgentBridge {
         }
         let target = min(max(seconds, 0), model.effectivePlaybackDuration)
         guard permitsMutationCommit else { return revokedMutationResult }
-        model.seek(toProgress: target / model.effectivePlaybackDuration)
-        return abs(model.playbackPosition - target) < 0.01
+        let seek = model.seekToAbsolute(target)
+        await ToolExecutionContext.reportSubmission("定位请求已提交，正在核验播放位置。")
+        return await seek.value
             ? .confirmed("已定位到 \(Int(target)) 秒")
-            : .failed("播放位置未更新")
+            : .indeterminate("播放器未确认目标位置。")
     }
 
     public func next() async -> AgentMutationResult {
-        guard !model.queue.isEmpty else { return .failed("队列为空，无法切到下一首") }
+        guard model.canGoNext else { return .failed("当前没有可切换的下一首") }
         guard permitsMutationCommit else { return revokedMutationResult }
+        let intent = model.playbackIntentGeneration
+        let previousGeneration = model.receiptPlaybackEngine?.receiptGeneration
         model.next()
-        return model.currentTrack.id.rawValue == "placeholder" ? .failed("未能切换到下一首") : .confirmed("已切到下一首")
+        guard model.playbackIntentGeneration != intent else { return .failed("当前没有可切换的下一首") }
+        return await confirmPlayback(model.currentTrack, after: previousGeneration, summary: "已切到下一首")
     }
 
     public func previous() async -> AgentMutationResult {
-        guard !model.queue.isEmpty else { return .failed("队列为空，无法切到上一首") }
+        guard model.canGoPrevious else { return .failed("当前没有可播放的曲目") }
         guard permitsMutationCommit else { return revokedMutationResult }
+        let intent = model.playbackIntentGeneration
+        let previousGeneration = model.receiptPlaybackEngine?.receiptGeneration
         model.previous()
-        return model.currentTrack.id.rawValue == "placeholder" ? .failed("未能切换到上一首") : .confirmed("已切到上一首")
+        if model.playbackIntentGeneration != intent {
+            return await confirmPlayback(model.currentTrack, after: previousGeneration, summary: "已切到上一首")
+        }
+        guard let seek = model.lastSeekExecution else { return .failed("未能切换到上一首") }
+        await ToolExecutionContext.reportSubmission("回到曲目开头的请求已提交，正在核验播放位置。")
+        return await seek.value ? .confirmed("已回到当前曲目的开头") : .indeterminate("播放器未确认已回到曲目开头。")
+    }
+
+    private func startPlayback(_ track: Track, queue: [Track]? = nil, summary: String) async -> AgentMutationResult {
+        guard permitsMutationCommit else { return revokedMutationResult }
+        let previousGeneration = model.receiptPlaybackEngine?.receiptGeneration
+        if let queue { model.queue = queue }
+        model.selectAndPlay(track)
+        return await confirmPlayback(track, after: previousGeneration, summary: summary)
+    }
+
+    private func confirmPlayback(
+        _ target: Track,
+        after previousGeneration: Int? = nil,
+        state: PlaybackState = .playing,
+        submission: String? = "播放操作已提交，正在核验播放器状态。",
+        summary: String
+    ) async -> AgentMutationResult {
+        let intent = model.playbackIntentGeneration
+        guard let engine = model.receiptPlaybackEngine else { return .indeterminate("无法获取播放引擎回执。") }
+        let (updates, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let playbackSubscription = engine.receiptUpdates.sink { continuation.yield() }
+        let intentSubscription = model.playbackIntentUpdates.sink { continuation.yield() }
+        continuation.yield()
+        let limit = Task {
+            try await Task.sleep(for: .seconds(state == .paused ? 30 : 60))
+            continuation.finish()
+        }
+        defer {
+            playbackSubscription.cancel()
+            intentSubscription.cancel()
+            limit.cancel()
+        }
+        if let submission { await ToolExecutionContext.reportSubmission(submission) }
+        for await _ in updates {
+            guard model.playbackIntentGeneration == intent, model.currentTrack.isSame(as: target) else {
+                return .indeterminate("播放请求已被后续操作取代。")
+            }
+            let targetWasLoaded = previousGeneration.map { engine.receiptGeneration != $0 } ?? true
+            if targetWasLoaded, engine.confirmsPlayback(of: target, in: state) { return .confirmed(summary) }
+            if case .failed = model.playbackState,
+               model.settledSelectionGeneration == intent || previousGeneration == nil {
+                return .failed("播放器报告了该曲目的播放错误。")
+            }
+        }
+        return .indeterminate("尚未收到目标曲目和播放状态相符的回执。")
     }
 
     public func addToQueue(globalID: GlobalID) async -> AgentMutationResult {
         // R05：允许重复歌曲（每次独立队列项）；走 queueStore.append 直调，
         // 不触发 queue [Track] setter 重建 entry UUID——重复队列中当前项
         // （如 [A,B,A,C] 的第二个 A）不会因追加 D 而漂回第一个 A。
-        guard let track = resolveTrack(globalID) else { return .failed("歌曲不存在，未加入队列") }
+        guard let track = await resolveTrackAnywhere(globalID) else { return .failed("歌曲不存在，未加入队列") }
         guard permitsMutationCommit else { return revokedMutationResult }
+        let expected = queueTrackIDs() + [trackIdentity(track)]
         model.appendToQueue(track)
-        return .confirmed("已加入队列")
+        return await confirmQueue(queueTrackIDs() == expected, summary: "已加入队列")
     }
 
     public func playNext(globalID: GlobalID) async -> AgentMutationResult {
-        guard resolveTrack(globalID) != nil else { return .failed("歌曲不存在，未插入队列") }
-        guard permitsMutationCommit else { return revokedMutationResult }
-        model.playNext(globalID: globalID)
-        return .confirmed("已插入到当前歌曲之后")
+        await playNext(globalIDs: [globalID])
     }
 
     public func playNext(globalIDs: [GlobalID]) async -> AgentMutationResult {
@@ -202,169 +283,253 @@ public final class AuralisAgentBridge: AgentBridge {
 
         // 先完整解析，再触碰队列。这样即使最后一首 ID 无效，也不会留下
         // “前几首已经插入”的部分 mutation。
-        let tracks = globalIDs.compactMap(resolveTrack)
-        guard tracks.count == globalIDs.count else {
+        guard let tracks = await resolveTracksAnywhere(globalIDs) else {
             return .failed("部分歌曲不存在，未插入队列")
         }
 
         guard permitsMutationCommit else { return revokedMutationResult }
+        var expected = queueTrackIDs()
+        let insertAt = min((model.logicalQueueCurrentIndex ?? -1) + 1, expected.count)
+        expected.insert(contentsOf: globalIDs, at: insertAt)
         guard model.playNext(tracks: tracks) else {
             return .failed("当前队列没有可插入位置")
         }
-        return .confirmed("已按顺序插入 \(tracks.count) 首到当前歌曲之后")
+        return await confirmQueue(queueTrackIDs() == expected, summary: "已按顺序插入 \(tracks.count) 首到待播队列")
     }
 
     public func replaceQueue(globalIDs: [GlobalID]) async -> AgentMutationResult {
-        let tracks = globalIDs.compactMap { resolveTrack($0) }
-        guard !tracks.isEmpty, tracks.count == globalIDs.count else { return .failed("部分歌曲不存在，未替换队列") }
+        guard let tracks = await resolveTracksAnywhere(globalIDs), let first = tracks.first else {
+            return .failed("部分歌曲不存在，未替换队列")
+        }
         guard permitsMutationCommit else { return revokedMutationResult }
+        let previousGeneration = model.receiptPlaybackEngine?.receiptGeneration
         model.queue = tracks
-        model.selectAndPlay(tracks[0])
-        return .confirmed("已替换队列（\(tracks.count) 首）")
+        model.selectAndPlay(first)
+        guard queueTrackIDs() == globalIDs else {
+            return await confirmQueue(false, summary: "")
+        }
+        let playback = await confirmPlayback(first, after: previousGeneration, summary: "已替换队列并开始播放（\(tracks.count) 首）")
+        guard !playback.succeeded else { return playback }
+        return AgentMutationResult(
+            state: playback.state,
+            summary: "已替换队列（\(tracks.count) 首）。\(playback.summary)",
+            hasPartialSideEffect: true
+        )
     }
 
     public func removeFromQueue(at index: Int) async -> AgentMutationResult {
         guard model.queueEntries.indices.contains(index) else { return .failed("队列下标无效，未移除") }
-        let entryID = model.queueEntries[index].id
         guard permitsMutationCommit else { return revokedMutationResult }
-        model.queueEntries.removeAll { $0.id == entryID }
-        return .confirmed("已移除队列第 \(index) 项")
+        let entryID = model.queueEntries[index].id
+        var expected = queueTrackIDs()
+        let logicalIndex = model.queueWindowStart + index
+        guard expected.indices.contains(logicalIndex) else { return .failed("队列条目已变化，未移除") }
+        expected.remove(at: logicalIndex)
+        if model.isQueueWindowed {
+            model.removeFromQueue(atOffsets: IndexSet(integer: index))
+        } else {
+            model.queueEntries.removeAll { $0.id == entryID }
+        }
+        let removed = !model.queueEntries.contains { $0.id == entryID }
+        return await confirmQueue(removed && queueTrackIDs() == expected, summary: "已移除指定队列条目")
     }
 
     public func reorderQueue(from: Int, to: Int) async -> AgentMutationResult {
         guard model.queueEntries.indices.contains(from), model.queueEntries.indices.contains(to) else { return .failed("队列下标无效，未调整顺序") }
         guard permitsMutationCommit else { return revokedMutationResult }
-        let entry = model.queueEntries.remove(at: from)
-        model.queueEntries.insert(entry, at: min(to, model.queueEntries.count))
-        return .confirmed("已调整队列顺序")
+        if from == to { return .confirmed("队列条目已在目标位置") }
+        let windowStart = model.queueWindowStart
+        let entryID = model.queueEntries[from].id
+        let revision = model.queueStore.revision
+        var expected = queueTrackIDs()
+        guard expected.indices.contains(windowStart + from), expected.indices.contains(windowStart + to) else {
+            return .failed("队列条目已变化，未调整顺序")
+        }
+        let entry = expected.remove(at: windowStart + from)
+        expected.insert(entry, at: windowStart + to)
+        model.moveQueue(from: IndexSet(integer: from), to: to > from ? to + 1 : to)
+        let entries = model.queueEntries
+        let occurrenceMatches = model.isQueueWindowed
+            ? model.queueStore.revision != revision
+            : entries.indices.contains(to) && entries[to].id == entryID
+        return await confirmQueue(queueTrackIDs() == expected && occurrenceMatches, summary: "已调整队列顺序")
     }
 
     public func clearQueue() async -> AgentMutationResult {
         guard permitsMutationCommit else { return revokedMutationResult }
         model.queue = []
-        return .confirmed("已清空队列")
+        return await confirmQueue(model.logicalQueueTracks.isEmpty, summary: "已清空队列")
     }
 
     public func shuffleRemaining() async -> AgentMutationResult {
-        guard model.queueEntries.count > 1 else { return .failed("队列歌曲不足，无需随机") }
+        let before = queueTrackIDs()
+        guard let current = model.logicalQueueCurrentIndex, before.count - current > 2 else {
+            return .failed("待播歌曲不足，无需随机")
+        }
         guard permitsMutationCommit else { return revokedMutationResult }
+        let revision = model.queueStore.revision
         model.shuffleRemainingInQueue()
-        return .confirmed("已随机剩余队列")
+        let after = queueTrackIDs()
+        let start = current + 1
+        let matches = before.prefix(start) == after.prefix(start)
+            && before.dropFirst(start).map(\.description).sorted() == after.dropFirst(start).map(\.description).sorted()
+        return await confirmQueue(matches && model.queueStore.revision != revision, summary: "已随机剩余队列")
     }
 
     public func saveQueueAsPlaylist(name: String) async -> AgentMutationResult {
-        let tracks = model.queue
+        let tracks = model.logicalQueueTracks
         guard !tracks.isEmpty else { return .failed("队列为空，未创建歌单") }
-        guard permitsMutationCommit else { return revokedMutationResult }
-        guard let playlist = await model.createPlaylist(named: name) else { return .failed("服务器未确认创建歌单") }
-        guard permitsMutationCommit else {
-            return .indeterminate("歌单已创建，但运行已取消；请核验已写入曲目，系统不会自动重试")
+        guard let server = model.catalog.activeServerID, tracks.allSatisfy({ $0.serverID == server }) else {
+            return .failed("队列中的歌曲须属于当前服务器，未创建歌单")
         }
-        guard await model.addTracksToPlaylist(playlist, tracks: tracks) else {
-            return .indeterminate("歌单「\(playlist.name)」已创建，但服务器未确认写入曲目；请先核验，系统不会自动重试")
-        }
-        return .confirmed("已保存队列为歌单：\(playlist.name)")
+        return await createVerifiedPlaylist(name, tracks: tracks.map(\.id), summary: "已将队列保存为歌单")
+    }
+
+    private func trackIdentity(_ track: Track) -> GlobalID {
+        GlobalID(serverID: track.serverID, remoteID: track.id.rawValue)
+    }
+
+    private func queueTrackIDs() -> [GlobalID] {
+        model.logicalQueueTracks.map(trackIdentity)
+    }
+
+    private func confirmQueue(_ matches: Bool, summary: String) async -> AgentMutationResult {
+        await ToolExecutionContext.reportSubmission("队列操作已提交。")
+        return matches ? .confirmed(summary) : .indeterminate("实际队列与预期不一致，请先查看当前队列。")
     }
 
     // MARK: - Playlist
 
     public func createPlaylist(name: String) async -> GlobalID? {
-        guard let serverID = model.catalog.activeServerID else { return nil }
-        guard permitsMutationCommit else { return nil }
-        guard let playlist = await model.createPlaylist(named: name) else { return nil }
-        return GlobalID(serverID: serverID, remoteID: playlist.id.rawValue)
+        await createPlaylistWithReceipt(name: name).0
+    }
+
+    public func createPlaylistWithReceipt(name: String) async -> (GlobalID?, AgentMutationResult) {
+        let result = await createVerifiedPlaylist(name, tracks: [], summary: "已创建歌单")
+        return (result.verifiedPlaylist.map { GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue) }, result)
+    }
+
+    private func createVerifiedPlaylist(_ name: String, tracks: [TrackID], summary: String) async -> AgentMutationResult {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return .failed("歌单名称不能为空") }
+        guard let serverID = model.catalog.activeServerID else { return .failed("当前没有可写入歌单的服务器") }
+        guard permitsMutationCommit else { return revokedMutationResult }
+        guard let created = await model.createPlaylist(named: name, trackIDs: tracks) else {
+            return .indeterminate("服务器未返回可核验的新歌单，请先查询服务器歌单。")
+        }
+        let id = GlobalID(serverID: serverID, remoteID: created.id.rawValue)
+        return await confirmPlaylist(id, name: name, tracks: tracks, summary: summary)
     }
 
     public func renamePlaylist(globalID: GlobalID, name: String) async -> AgentMutationResult {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return .failed("歌单名称不能为空") }
+        guard editablePlaylist(globalID) != nil else { return .failed("当前服务器上找不到可编辑的歌单") }
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.renamePlaylist(id: PlaylistID(rawValue: globalID.remoteID), to: name)
-            ? .confirmed("已重命名")
-            : .failed("歌单不存在或服务器未确认重命名")
+        _ = await model.renamePlaylist(id: PlaylistID(rawValue: globalID.remoteID), to: name)
+        return await confirmPlaylist(globalID, name: name, summary: "已重命名歌单")
     }
 
     public func addTracksToPlaylist(playlistGID: GlobalID, trackGIDs: [GlobalID]) async -> AgentMutationResult {
-        guard let playlist = await playlistValue(playlistGID) else {
-            return .failed("歌单不存在，未添加歌曲")
-        }
+        guard let playlist = editablePlaylist(playlistGID) else { return .failed("当前服务器上找不到可编辑的歌单") }
         guard !trackGIDs.isEmpty else { return .failed("没有要添加的歌曲") }
-        guard let tracks = await resolveTracksAnywhere(trackGIDs), tracks.count == trackGIDs.count else {
-            return .failed("存在不在本地目录的歌曲，未修改歌单")
+        guard trackGIDs.allSatisfy({ $0.serverID == playlistGID.serverID }),
+              let tracks = await resolveTracksAnywhere(trackGIDs) else {
+            return .failed("找不到要添加的歌曲，或歌曲与歌单属于不同服务器")
+        }
+        guard let before = try? await model.fetchPlaylistSnapshot(playlistGID) else {
+            return .failed("无法读取服务器歌单，添加操作未提交")
         }
         guard permitsMutationCommit else { return revokedMutationResult }
-        guard await model.addTracksToPlaylist(playlist, tracks: tracks) else {
-            return .failed("服务器未确认添加歌曲，未报告成功")
-        }
-        return .confirmed("已添加 \(tracks.count) 首")
+        _ = await model.addTracksToPlaylist(playlist, tracks: tracks)
+        return await confirmPlaylist(playlistGID, tracks: before.trackIDs + tracks.map(\.id), summary: "已向歌单添加 \(tracks.count) 首")
     }
 
     public func removeTracksFromPlaylist(playlistGID: GlobalID, atIndices: [Int]) async -> AgentMutationResult {
+        let indices = Set(atIndices)
+        guard let local = editablePlaylist(playlistGID),
+              let before = try? await model.fetchPlaylistSnapshot(playlistGID),
+              local.trackIDs == before.trackIDs,
+              !indices.isEmpty, indices.allSatisfy(before.trackIDs.indices.contains) else {
+            return .failed("歌单不可编辑、下标无效或本地曲目顺序已过期，请刷新歌单后重试")
+        }
+        let expected = before.trackIDs.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element }
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.removeFromPlaylist(id: PlaylistID(rawValue: playlistGID.remoteID), atIndices: atIndices)
-            ? .confirmed("已移除 \(atIndices.count) 首")
-            : .failed("歌单不存在、只读或服务器未确认移除")
+        _ = await model.removeFromPlaylist(globalID: playlistGID, atIndices: indices.sorted(), expectedTracks: before.trackIDs)
+        return await confirmPlaylist(playlistGID, tracks: expected, summary: "已从歌单移除 \(indices.count) 首")
     }
 
     public func reorderPlaylist(playlistGID: GlobalID, from: Int, to: Int) async -> AgentMutationResult {
+        guard let local = editablePlaylist(playlistGID),
+              let before = try? await model.fetchPlaylistSnapshot(playlistGID),
+              local.trackIDs == before.trackIDs,
+              before.trackIDs.indices.contains(from), before.trackIDs.indices.contains(to) else {
+            return .failed("歌单不可编辑、下标无效或本地曲目顺序已过期，请刷新歌单后重试")
+        }
+        if from == to { return .confirmed("曲目已在目标位置") }
+        var expected = before.trackIDs
+        let moved = expected.remove(at: from)
+        expected.insert(moved, at: to)
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.reorderPlaylist(id: PlaylistID(rawValue: playlistGID.remoteID), from: from, to: to)
-            ? .confirmed("已调整顺序")
-            : .failed("歌单下标无效、只读或服务器未确认调整")
+        _ = await model.reorderPlaylist(globalID: playlistGID, from: from, to: to, expectedTracks: before.trackIDs)
+        return await confirmPlaylist(playlistGID, tracks: expected, summary: "已调整歌单曲目顺序")
     }
 
     public func duplicatePlaylist(playlistGID: GlobalID) async -> AgentMutationResult {
-        guard let source = await playlistValue(playlistGID) else { return .failed("歌单不存在，未复制") }
-        let sourceTrackGIDs = source.trackIDs.map {
-            GlobalID(serverID: source.serverID, remoteID: $0.rawValue)
+        guard let source = try? await model.fetchPlaylistSnapshot(playlistGID),
+              model.catalog.activeServerID == source.serverID else {
+            return .failed("无法在当前服务器读取源歌单，未创建副本")
         }
-        guard let tracks = await resolveTracksAnywhere(sourceTrackGIDs), tracks.count == sourceTrackGIDs.count else {
-            return .failed("源歌单含未同步歌曲，未创建副本")
-        }
-        guard permitsMutationCommit else { return revokedMutationResult }
-        guard let copy = await model.createPlaylist(named: String(localized: "\(source.name) 副本", bundle: .module)) else { return .failed("服务器未确认创建歌单副本") }
-        guard permitsMutationCommit else {
-            return .indeterminate("歌单副本已创建，但运行已取消；请核验已复制曲目")
-        }
-        guard await model.addTracksToPlaylist(copy, tracks: tracks) else {
-            return .indeterminate("副本「\(copy.name)」已创建，但服务器未确认批量写入曲目；请先核验，系统不会自动重试")
-        }
-        return .confirmed("已复制歌单")
+        return await createVerifiedPlaylist(
+            String(localized: "\(source.name) 副本", bundle: .module), tracks: source.trackIDs, summary: "已复制歌单"
+        )
     }
 
     public func mergePlaylists(sourceGIDs: [GlobalID], into name: String) async -> AgentMutationResult {
-        var sourcePlaylists: [Playlist] = []
-        for gid in sourceGIDs {
-            guard let source = await playlistValue(gid) else {
-                return .failed("源歌单不存在，未创建合并歌单")
-            }
-            sourcePlaylists.append(source)
+        guard let server = model.catalog.activeServerID, !sourceGIDs.isEmpty,
+              sourceGIDs.allSatisfy({ $0.serverID == server }) else {
+            return .failed("合并需要当前服务器上的源歌单")
         }
         var seen: Set<TrackID> = []
-        var trackGIDs: [GlobalID] = []
-        for source in sourcePlaylists {
-            for trackID in source.trackIDs where !seen.contains(trackID) {
-                seen.insert(trackID)
-                trackGIDs.append(GlobalID(serverID: source.serverID, remoteID: trackID.rawValue))
+        var tracks: [TrackID] = []
+        for gid in sourceGIDs {
+            guard let source = try? await model.fetchPlaylistSnapshot(gid) else {
+                return .failed("无法读取服务器上的源歌单，未创建合并歌单")
             }
+            for track in source.trackIDs where seen.insert(track).inserted { tracks.append(track) }
         }
-        guard let tracks = await resolveTracksAnywhere(trackGIDs), tracks.count == trackGIDs.count else {
-            return .failed("源歌单含未同步歌曲，未创建合并歌单")
+        guard model.catalog.activeServerID == server else {
+            return .failed("读取源歌单期间已切换服务器，未创建合并歌单")
         }
-        guard permitsMutationCommit else { return revokedMutationResult }
-        guard let target = await model.createPlaylist(named: name) else { return .failed("服务器未确认创建合并歌单") }
-        guard permitsMutationCommit else {
-            return .indeterminate("合并歌单已创建，但运行已取消；请核验已写入曲目")
-        }
-        guard await model.addTracksToPlaylist(target, tracks: tracks) else {
-            return .indeterminate("合并歌单「\(target.name)」已创建，但服务器未确认批量写入曲目；请先核验，系统不会自动重试")
-        }
-        return .confirmed("已合并歌单")
+        return await createVerifiedPlaylist(name, tracks: tracks, summary: "已合并歌单")
     }
 
     public func deletePlaylist(globalID: GlobalID) async -> AgentMutationResult {
+        guard editablePlaylist(globalID) != nil else { return .failed("当前服务器上找不到可删除的歌单") }
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.deletePlaylist(globalID: globalID)
-            ? .confirmed("已删除歌单")
-            : .failed("歌单不存在、只读或服务器未确认删除")
+        _ = await model.deletePlaylist(globalID: globalID)
+        do {
+            if try await model.fetchPlaylistSnapshot(globalID) == nil { return .confirmed("已删除歌单") }
+        } catch {
+            return .indeterminate("无法回读服务器，尚未确认歌单已删除。")
+        }
+        return .indeterminate("服务器仍返回这份歌单，尚未确认删除。")
+    }
+
+    private func editablePlaylist(_ id: GlobalID) -> Playlist? {
+        guard model.catalog.activeServerID == id.serverID else { return nil }
+        return model.catalog.playlists.first { $0.serverID == id.serverID && $0.id.rawValue == id.remoteID && !$0.isReadOnly }
+    }
+
+    private func confirmPlaylist(
+        _ id: GlobalID, name: String? = nil, tracks: [TrackID]? = nil, summary: String
+    ) async -> AgentMutationResult {
+        guard let actual = try? await model.fetchPlaylistSnapshot(id),
+              name.map({ $0 == actual.name }) ?? true,
+              tracks.map({ $0 == actual.trackIDs }) ?? true else {
+            return .indeterminate("服务器回读未确认歌单达到预期状态，请先核验歌单。")
+        }
+        return .confirmed(summary, playlist: actual)
     }
 
     // MARK: - Annotation
@@ -548,15 +713,6 @@ public final class AuralisAgentBridge: AgentBridge {
 
         let resolved = globalIDs.compactMap { byGlobalID[$0.description] }
         return resolved.count == globalIDs.count ? resolved : nil
-    }
-
-    // MARK: - Resolution
-
-    /// GlobalID → 内存 catalog 中的 Track。多服务器隔离：serverID 必须精确匹配。
-    private func resolveTrack(_ globalID: GlobalID) -> Track? {
-        model.catalog.tracks.first {
-            $0.serverID == globalID.serverID && $0.id.rawValue == globalID.remoteID
-        }
     }
 
     /// Final commit guard. ToolRuntime installs the lease task-locally for

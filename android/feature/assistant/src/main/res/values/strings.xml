@@ -49,6 +49,9 @@
     <string name="assistant_err_config_incomplete">模型接口未配置完整：请到 设置 → AI 助手 填写接口地址/模型。</string>
     <string name="assistant_err_no_permission">未获得发送许可，本次已取消。</string>
     <string name="assistant_err_request_failed">AI 请求失败</string>
+    <string name="assistant_unable_to_complete">无法完成本次请求。%1$s</string>
+    <string name="assistant_stopped">已停止本次操作。</string>
+    <string name="assistant_index_in_settings">标签分类已移至设置，可以在那里管理后台分类任务。</string>
     <string name="assistant_undo_failed">撤销失败：%1$s</string>
     <string name="assistant_provider_error_auth">鉴权失败</string>
     <string name="assistant_provider_error_routing">模型或上游路由问题</string>

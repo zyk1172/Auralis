@@ -3,8 +3,7 @@ import Foundation
 
 /// 普通交互式 Agent 的收敛诊断配置。
 ///
-/// 这些字段保留为兼容性、遥测和诊断数据。普通 Agent 是否继续调用工具，
-/// 由模型根据真实工具结果决定；此 tracker 不再因为这些计数主动终止普通 Agent。
+/// 跟踪器的历史计数用于诊断。ToolLoop 使用连续没有新工具事实的轮次数决定何时收尾。
 /// Recommendation Index 仍然走专用 Runtime，不经过普通 Agent 循环。
 public struct AgentConvergencePolicy: Sendable, Equatable, Codable {
     /// 诊断用的模型轮次阈值；不作为普通 Agent 的终止条件。
@@ -13,7 +12,7 @@ public struct AgentConvergencePolicy: Sendable, Equatable, Codable {
     public var maxTotalToolCalls: Int
     /// 诊断用的相同 tool + 相同规范化参数阈值（缓存命中和幂等跳过不计数）。
     public var maxIdenticalToolCalls: Int
-    /// 诊断用的连续无新增事实/证据轮次阈值。
+    /// 连续没有新工具事实的轮次上限。取得新结果会重新计数。
     public var maxNoProgressRounds: Int
     /// 诊断用的单任务 tool_search 调用阈值。
     public var maxToolSearches: Int
@@ -40,10 +39,10 @@ public struct AgentConvergencePolicy: Sendable, Equatable, Codable {
         self.maxSameToolNoNewEvidence = maxSameToolNoNewEvidence
     }
 
-    /// 交互式普通聊天的默认诊断阈值集合；不构成执行预算。
+    /// 交互式普通聊天的默认收敛配置。
     public static let interactive = AgentConvergencePolicy()
 
-    /// 复合任务（搜索→选择→写队列→播放等）的诊断阈值集合。
+    /// 复合任务（搜索→选择→写队列→播放等）的收敛配置。
     public static let compoundTask = AgentConvergencePolicy(
         maxModelRounds: 24,
         maxTotalToolCalls: 48,
