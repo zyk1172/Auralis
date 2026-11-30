@@ -1,62 +1,156 @@
-# Auralis 测试发布
+# 发布流程（Release）
 
-`.github/workflows/release.yml` 负责从版本 tag 构建并发布一个不依赖付费开发者账户的 GitHub
-测试 Release，资产包括：
+本文说明 Auralis 一个版本是怎么产出的、产物叫什么、版本号在哪些地方必须一致。
 
-- Android 手机/平板 debug APK
-- Android TV debug APK
-- 未签名 macOS DMG
-- `SHA256SUMS.txt`
+## 版本号只有一个来源
 
-iOS/iPadOS 暂不进入 Release。iOS/iPadOS 的设备安装和运行仍需要 Apple 签名，因此等后续
-准备好 Apple Developer 账户后再增加 IPA 发布。
+版本号写在仓库根目录的 `VERSION`：
 
-## 触发方式
-
-发布只接受三段式版本 tag，例如 `v1.2.0`。tag 必须已经指向要发布的提交。
-
-```bash
-git tag -a v1.2.0 -m "Auralis 1.2.0"
-git push origin v1.2.0
+```
+MARKETING_VERSION=1.1.1
+BUILD_NUMBER=5
 ```
 
-也可以在 GitHub Actions 中手动运行 `Auralis Test Release`，填写一个已经存在的版本 tag。
-Android 和 macOS 构建成功后，流水线会创建或更新对应的 GitHub Release，并将其标记为
-pre-release 测试版本。
+| 字段 | 含义 | 约束 |
+|---|---|---|
+| `MARKETING_VERSION` | 面向用户的语义化版本 | `x.y.z`；发布 tag 必须是 `v<它>` |
+| `BUILD_NUMBER` | 构建号 | 正整数，**只能递增**；Apple 用作 `CURRENT_PROJECT_VERSION`，Android 用作 `versionCode` |
 
-## 为什么 Android 可以直接安装
+派生关系（全部自动，不要手改别处）：
 
-流水线构建的是 `assembleDebug`，Android Gradle Plugin 会使用 runner 上的 debug keystore
-自动签名；这不是 Google Play 发布签名，也不需要购买开发者账户。debug APK 可以直接安装到
-允许安装外部来源应用的 Android 手机、平板或电视上。
+| 位置 | 来源 |
+|---|---|
+| `project.yml` 的 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` | `python3 Scripts/version.py sync` 写入 |
+| iOS/macOS `CFBundleShortVersionString` / `CFBundleVersion` | 上面的 Xcode 构建设置 |
+| Android `versionName` / `versionCode` | `android/app-*/build.gradle.kts` 直接读 `VERSION`（可用 `-PauralisVersionName/Code` 单次覆盖） |
+| 发布 tag | `v<MARKETING_VERSION>` |
+| 产物文件名 | `Auralis-v<MARKETING_VERSION>-<平台>-<形态>.<扩展名>` |
 
-Android CI 会缓存同一把临时 debug key，使后续测试包可以作为更新安装，而不是每次都因为签名
-变化要求先卸载旧包。这个 key 只用于测试，不能用于正式发布或 Google Play。
+改版本的完整动作：
 
-因此，资产文件名会明确包含 `-debug`，不要把它当作正式商店包。
+```bash
+# 1. 改 VERSION（两个字段一起改）
+$EDITOR VERSION
 
-## 为什么 macOS 仍然可以提供 DMG
+# 2. 同步 Apple 工程并重新生成（CI 用 XcodeGen 2.46.0）
+python3 Scripts/version.py sync
+xcodegen generate
 
-macOS 只负责把未签名的 `Auralis.app` 打进 DMG，不执行 Developer ID 签名、公证或
-staple。首次打开时，Gatekeeper 可能阻止直接双击；可以在 Finder 中右键应用选择“打开”，
-或在系统设置中允许本次运行。
+# 3. 在 CHANGELOG.md 顶部加 `## <版本> — <日期>` 段落（发布说明直接取自它）
 
-未签名 DMG 适合当前早期阶段的本机测试，不代表可以无提示分发给其他用户。
+# 4. 校验
+python3 Scripts/version.py check
+```
 
-## 版本和产物
+`check` 会校验 `project.yml`、`CHANGELOG.md` 段落，传 `--tag` 时还会校验 tag 是否匹配。
+Apple CI 与发布 workflow 都会跑它，不一致直接失败。
 
-tag `v1.2.0` 会注入：
+## 各平台产物
 
-- Android `versionName=1.2.0`
-- Android 和 macOS 构建号使用该次 Actions run number
-- macOS `MARKETING_VERSION=1.2.0`
+一个版本在 GitHub Release 上只放**可以长期下载**的产物：
 
-发布资产名称包含完整 tag，例如：
+| 平台 | 文件名 | 形态 | 签名 |
+|---|---|---|---|
+| macOS | `Auralis-v1.1.1-macOS-unsigned.dmg` | DMG（内含 `Auralis.app`、「应用程序」快捷方式、`安装说明.txt`） | **未签名、未公证** |
+| Android 手机 | `Auralis-v1.1.1-Android-Mobile.apk` | APK（`perf` 变体：非 debuggable + R8 + 资源收缩） | debug keystore |
+| Android TV | `Auralis-v1.1.1-Android-TV.apk` | APK（`perf` 变体） | debug keystore |
+| 校验 | `Auralis-v1.1.1-SHA256SUMS.txt` | `sha256sum` 清单 | — |
 
-- `Auralis-v1.2.0-Android-Mobile-debug.apk`
-- `Auralis-v1.2.0-Android-TV-debug.apk`
-- `Auralis-v1.2.0-macOS-unsigned.dmg`
+**iOS / iPadOS 不作为 Release 附件**：它通过 App Store Connect API 上传，由 App Store
+审核分发。把 IPA 挂到公开 Release 上既无法长期有效（描述文件会过期），也不符合 App Store
+的分发方式。
 
-所有证书、描述文件、keystore 和私钥都不再是当前测试发布流程的必需项。后续增加正式
-iOS IPA、Android release APK 或 macOS 公证包时，再单独引入相应的签名配置；不要为了当前
-测试把任何密钥写入仓库。
+### macOS：为什么是未签名 DMG
+
+需求是「长期可分发、可下载」。签名 + 公证依赖开发者证书与 Apple 公证服务的有效期，
+任何临时签名方案都会在证书到期后让用户拿到打不开的文件。因此这里明确：
+
+- 构建时 `CODE_SIGNING_ALLOWED=NO`，不做 `codesign`，不做 `notarytool` 公证；
+- 产物是 UDZO 压缩 DMG，文件本身永久可用；
+- 首次打开需要用户手动放行（DMG 内 `安装说明.txt` 写了两种方式）：
+  - Finder 里 Control-点按 → 「打开」；
+  - 或 `xattr -dr com.apple.quarantine /Applications/Auralis.app`。
+
+代价要说清楚：未签名意味着 macOS 无法验证来源，用户必须自己确认放行；企业/受管设备
+可能被 MDM 策略直接拦截。
+
+### Android：APK 与签名
+
+交付的是 `perf` 变体：与 `release` 同构（非 debuggable + R8 + 资源收缩），但用 CI 缓存的
+debug keystore 签名，因此不需要正式签名也能产出可安装 APK。签名固定后，后续版本可以
+直接覆盖安装，不会因为签名变化要求先卸载。
+
+## 打一个版本
+
+### 1. 准备
+
+```bash
+git switch main && git pull --ff-only
+# 改 VERSION / CHANGELOG，sync 并重新生成工程
+python3 Scripts/version.py check
+```
+
+### 2. 走 PR 进 main
+
+发布提交必须经过 PR，检查绿了再合，不要直接推 main。
+
+### 3. 打 tag
+
+```bash
+git switch main && git pull --ff-only
+git tag -a v1.1.1 -m "Auralis 1.1.1"
+git push origin v1.1.1
+```
+
+推送 tag 触发 `.github/workflows/release.yml`：
+
+1. `metadata`：校验 tag 与 `VERSION` 一致；
+2. `android`：跑单测，产出手机 / TV 两个 APK；
+3. `macos`：校验 XcodeGen 一致性、跑 `swift test`、产出未签名 DMG；
+4. `publish`：汇总产物与 `SHA256SUMS.txt`，用 `gh release create` 建 Release，
+   说明取自 `CHANGELOG.md` 对应段落。
+
+也可以在 Actions 里手动 `Run workflow` 并填入已存在的 tag。
+
+### 4. iOS（可选，需要 secrets）
+
+手动触发 `Publish iOS to App Store Connect`，填入同一个 tag：归档 → 用 App Store Connect
+API Key 导出 IPA → `xcrun altool --upload-app` 上传 → 清理临时钥匙串。
+
+需要的仓库 secrets：
+
+| Secret | 内容 |
+|---|---|
+| `ASC_KEY_ID` | App Store Connect API Key ID（10 位） |
+| `ASC_ISSUER_ID` | Issuer ID（UUID） |
+| `ASC_KEY_P8_BASE64` | `AuthKey_<KEY_ID>.p8` 的 base64 |
+| `APPLE_TEAM_ID` | 开发者团队 ID（10 位） |
+| `BUILD_CERT_P12_BASE64` | Apple Distribution 证书 `.p12` 的 base64 |
+| `BUILD_CERT_PASSWORD` | `.p12` 导出密码 |
+
+缺少任何一个，job 会失败并列出缺哪几个，不会假装上传成功。
+
+上传成功只代表构建进入 App Store Connect 处理队列，**不等于上架**：还需要在
+App Store Connect 补齐版本信息（截图、隐私、审核备注）并提交审核。
+
+## 本地复现产物
+
+```bash
+# macOS DMG（未签名）
+Scripts/package_macos_dmg.sh --output-dir build/release
+
+# Android APK
+Scripts/package_android_apks.sh --output-dir build/release
+
+# iOS 归档 + 上传（需要 ASC_* 环境变量与本机已装证书）
+ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_PATH=... APPLE_TEAM_ID=... \
+  Scripts/publish_appstore.sh
+```
+
+两个打包脚本都会校验「归档里的版本号 == 期望版本号」，避免把上一次的构建当成本次版本发出去。
+
+## 不要在仓库里放密钥
+
+证书、`.p8`、keystore、密码只放在 CI secrets 或本机钥匙串/被忽略的 `Config/Local.xcconfig`。
+`DEVELOPMENT_TEAM` 也一样：它写在 `Config/Local*.xcconfig`（已被 `.gitignore` 忽略），
+不写进 `project.pbxproj`，否则会与 `project.yml` 漂移并让 CI 的 XcodeGen 一致性检查失败。

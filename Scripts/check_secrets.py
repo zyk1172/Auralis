@@ -41,8 +41,10 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"(?m)^\s*(?:API_KEY|SECRET|SECRET_KEY|TOKEN|AUTH_TOKEN|PASSWORD|PRIVATE_KEY|"
             r"OPENAI_API_KEY|GEMINI_API_KEY|ANTHROPIC_API_KEY|DEVELOPMENT_TEAM|"
             r"PROVISIONING_PROFILE_SPECIFIER)\s*[:=]\s*['\"]?"
-            r"(?!['\"]?\s*(?:$|#|//|\$\(|\{\{|YOUR_|CHANGE_ME|REPLACE_ME|"
-            r"EXAMPLE|PLACEHOLDER|TODO|NONE|NIL|null|false)\b)[^\s'\"#]+"
+            # `$` 开头一律放行：`$(VAR)` / `${VAR}` 是变量展开，不是字面凭据。
+            # 不然构建脚本里 `DEVELOPMENT_TEAM="${APPLE_TEAM_ID}"` 这类正常写法会被误报。
+            r"(?!['\"]?\s*(?:$|#|//|\$|\{\{|YOUR_|CHANGE_ME|REPLACE_ME|"
+            r"EXAMPLE|PLACEHOLDER|TODO|NONE|NIL|null|false)(?![A-Za-z0-9_]))[^\s'\"#]+"
         ),
     ),
 )

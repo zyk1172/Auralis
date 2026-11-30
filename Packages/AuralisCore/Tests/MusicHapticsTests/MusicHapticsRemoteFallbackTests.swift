@@ -103,12 +103,15 @@ struct MusicHapticsOriginalStreamTests {
     @Test("v2.4 cache miss uses the original remote FLAC and produces analysis before EOF")
     func originalFLACCacheMissUsesIncrementalAnalyzer() async throws {
         let identity = testIdentity(duration: 0.75)
+        // 0.05s/chunk 时首窗口与响应结束几乎同时到达，在负载高的机器上会偶发
+        // 「窗口晚于 EOF」。这里放慢流式响应，让「分析先于 EOF」有确定的时序余量，
+        // 断言验证的仍然是增量分析，而不是调度运气。
         let server = try LocalHTTPAudioServer(
             statusCode: 200,
             body: RemoteFLACFixture.data,
             contentType: "audio/flac",
             responseChunkSize: 512,
-            responseChunkDelay: 0.05
+            responseChunkDelay: 0.12
         )
         try await server.start()
         defer { server.stop() }

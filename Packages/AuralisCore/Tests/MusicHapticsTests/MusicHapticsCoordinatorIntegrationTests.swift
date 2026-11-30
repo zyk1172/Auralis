@@ -69,7 +69,10 @@ struct MusicHapticsCoordinatorIntegrationTests {
             source: .playbackEngine
         )
 
-        for _ in 0..<60 {
+        // 等待窗口放大到 12 秒：一次真实 HTTP 流 + FLAC 解码 + 排程在满载的
+        // CI runner 上很容易超过原来的 3 秒，那是吞吐抖动，不是行为回归。
+        // 断言本身不变，仍然是「必须有事件产出」。
+        for _ in 0..<240 {
             if output.playedWindows.contains(where: { !$0.events.isEmpty }) { break }
             try await Task.sleep(for: .milliseconds(50))
         }

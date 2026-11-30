@@ -1,0 +1,10 @@
+# Auralis 版本单一事实来源（iOS / iPadOS / macOS / Android 共用）
+#
+# MARKETING_VERSION：面向用户的语义化版本；发布 tag 为 v<MARKETING_VERSION>。
+# BUILD_NUMBER     ：单调递增构建号；Apple 用作 CURRENT_PROJECT_VERSION，
+#                    Android 用作 versionCode，只能增加不能回退。
+#
+# 修改本文件后运行 `python3 Scripts/version.py sync` 同步 project.yml，
+# 再用 `python3 Scripts/version.py check` 校验各平台一致。
+MARKETING_VERSION=1.1.1
+BUILD_NUMBER=5
