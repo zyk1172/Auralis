@@ -355,6 +355,15 @@ public struct ToolLoop {
             lines.append(contentsOf: receiptFailures.sorted { $0.key < $1.key }.map(\.value))
             return lines.isEmpty ? nil : lines.joined(separator: "\n")
         }
+
+        /// 本轮收尾文本。模型的最终回答优先；只有模型没给出回答时才退回核验回执，
+        /// 已提交但未成功的写操作则必须追加，避免把失败描述成成功。
+        func finalAnswer(_ answer: String) -> String {
+            guard !answer.isEmpty else { return mutationReply() ?? answer }
+            let failures = receiptFailures.sorted { $0.key < $1.key }.compactMap(\.value)
+            guard !failures.isEmpty else { return answer }
+            return ([answer] + failures).joined(separator: "\n")
+        }
     }
 
     /// 执行一次用户请求。
@@ -1109,7 +1118,9 @@ public struct ToolLoop {
                     if let finalMessage = presentation.finalMessage() {
                         messages.append(finalMessage)
                     }
-                    messages.append(.text(receiptReply ?? answer))
+                    // 模型给出了收尾回答时以它为准；回执只用于“模型没有收尾”或
+                    // “写操作已提交但未成功”的情况，避免把逐条执行进度当成回答。
+                    messages.append(.text(observations.finalAnswer(answer)))
                     await emit(AgentChatMessage(role: .assistant, messages: messages))
                 }
                 return
