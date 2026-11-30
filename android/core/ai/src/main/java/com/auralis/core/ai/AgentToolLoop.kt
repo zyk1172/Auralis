@@ -321,12 +321,21 @@ class AgentToolLoop(
         val tools = registry.descriptors().map { d ->
             AiToolDefinition(d.name, d.description, d.parametersJson)
         }.takeIf { provider.supportsToolCalling && it.isNotEmpty() }
-        val instructions = listOfNotNull(
-            systemPrompt?.takeIf { it.isNotBlank() },
-            "当前接口没有可执行工具。请明确说明无法执行操作请求，不得声称完成。".takeIf { tools == null },
-            "写操作只有在回执为已确认生效时才能报告成功。回执结果未知时先查询状态，避免重复执行。".takeIf { tools != null },
-        ).joinToString("\n")
-        if (instructions.isNotEmpty()) messages += AiMessage(AiMessage.Role.System, instructions)
+        // 调用方给的 system prompt 原样保留（AI-05 约定：它必须是第一条消息，
+        // 且内容与调用方提交的一致），只在没有 system prompt 时补运行时约定，
+        // 避免把「系统提示」和「运行时兜底说明」混成一条不可预期的文本。
+        systemPrompt?.takeIf { it.isNotBlank() }?.let { messages += AiMessage(AiMessage.Role.System, it) }
+        if (tools == null) {
+            messages += AiMessage(
+                AiMessage.Role.System,
+                "当前接口没有可执行工具。请明确说明无法执行操作请求，不得声称完成。",
+            )
+        } else if (systemPrompt.isNullOrBlank()) {
+            messages += AiMessage(
+                AiMessage.Role.System,
+                "写操作只有在回执为已确认生效时才能报告成功。回执结果未知时先查询状态，避免重复执行。",
+            )
+        }
         messages += history
         messages += AiMessage(AiMessage.Role.User, userText)
         val reads = HashSet<Pair<String, String>>()
@@ -340,6 +349,8 @@ class AgentToolLoop(
         var lastFailure: String? = null
         var seenRelevantRead = false
         var attemptedWrite = false
+        /** 写操作被授权层拒绝：这是明确结论，不算「声称完成却没执行」。 */
+        var blockedWrites = false
         var askedForTool = false
         var stalledRounds = 0
 
@@ -396,7 +407,7 @@ class AgentToolLoop(
                 // there are no completed operations to report.
                 if (writes.isEmpty() && receipts.isEmpty() && unverifiedWrites.isEmpty()) throw error
                 return finish(incomplete("模型服务未能继续处理剩余步骤。"))
-            } ?: return finish(incomplete("流式和非流式请求均未在规定时间内得到可用结果。"))
+            } ?: return finish(incomplete("模型的流式请求与更短规划的重试都未在规定时间内得到可用结果。"))
 
             lastModel = response.model
             if (response.termination.kind == AiStreamTerminationKind.Refused) {
@@ -409,7 +420,9 @@ class AgentToolLoop(
                     ToolSideEffect.Write -> writes.isEmpty() || (completingTools.isNotEmpty() &&
                         writes.values.none { it.first.name in completingTools })
                     ToolSideEffect.ReadOnly -> !seenRelevantRead
-                    null -> attemptedWrite && writes.isEmpty()
+                    // 被拒绝的写操作是确定结果：模型应当直接说明没权限，
+                    // 不能再逼它「补一次工具调用」，否则会多绕一轮空转。
+                    null -> attemptedWrite && writes.isEmpty() && !blockedWrites
                 }
                 val verifiedReply = receiptReply()
                 if ((missingResult || (answer.isEmpty() && verifiedReply == null)) &&
@@ -514,6 +527,7 @@ class AgentToolLoop(
                         "malformed_arguments: ${malformed.reason}。期望格式：${ToolArgumentValidator.expectedFormat(descriptor?.parametersJson)}。",
                     )
                 } catch (denied: ToolExecutionDenied) {
+                    blockedWrites = true
                     failure("该操作未获授权。")
                 } catch (denied: ToolExecutionFailure) {
                     failure(denied.message ?: "操作未执行。")
@@ -572,43 +586,43 @@ class AgentToolLoop(
         return obj.canonicalString()
     }
 
+    /**
+     * 请求一轮模型输出；超时或没有可用结果时用**更短的规划**再流式重试一次。
+     *
+     * 两条不能越过的约定：
+     * - 始终走 `provider.stream`：端点禁用 SSE 时 provider 内部已把非流式投影成事件流，
+     *   这里再切 `complete` 等于在同一个任务里换掉协议与超时语义。
+     * - Provider 异常（截断、不可用）原样上抛：那是本轮请求的结论，不是「换个协议再试」的理由。
+     */
     private suspend fun requestModel(
         request: AiCompletionRequest,
         onEvent: suspend (AgentRunEvent) -> Unit,
         showProvisionalText: Boolean,
     ): AiCompletionResponse? {
         val planningTimeout = if (request.reasoning?.enabled == true) 600_000L else 360_000L
-        val response = try {
-            withTimeoutOrNull(minOf(roundTimeoutMillis, planningTimeout)) {
-                requestStreaming(request, onEvent, showProvisionalText)
-            }
-        } catch (error: AiProviderException) {
-            if (!error.retryable) throw error
-            null
+        val budget = minOf(roundTimeoutMillis, planningTimeout)
+        val response = withTimeoutOrNull(budget) {
+            requestStreaming(request, onEvent, showProvisionalText)
         }
         if (response != null && (response.content.isNotBlank() || !response.toolCalls.isNullOrEmpty() ||
                 response.termination.kind == AiStreamTerminationKind.Refused)
         ) return response
 
-        onEvent(AgentRunEvent.Recovering("模型的流式响应未得到可用结果，正在尝试非流式请求。"))
-        val reasoningOnly = !response?.reasoning.isNullOrBlank()
-        val next = request.copy(
-            messages = request.messages + AiMessage(AiMessage.Role.User, RECOVERY_INSTRUCTION),
-            tools = if (reasoningOnly) null else request.tools,
-            toolChoice = if (reasoningOnly) null else request.toolChoice,
+        onEvent(AgentRunEvent.Recovering("上一轮模型请求超时或没有可用结果，正在用更短的规划重试。"))
+        val shorterPlan = request.copy(
+            messages = request.messages + AiMessage(AiMessage.Role.User, TIMEOUT_RECOVERY_INSTRUCTION),
             reasoning = AiReasoningConfiguration(mode = AiReasoningMode.Disabled),
         )
-        return withTimeoutOrNull(minOf(roundTimeoutMillis, 180_000L)) {
-            provider.complete(next).let { recovered ->
-                recovered.termination.requireComplete()
-                if (reasoningOnly) recovered.copy(toolCalls = null) else recovered
-            }
+        return withTimeoutOrNull(minOf(budget, 180_000L)) {
+            requestStreaming(shorterPlan, onEvent, showProvisionalText)
         }
     }
 
     private companion object {
         val discoveryTools = setOf("tool_search", "capabilities_get")
         const val RECOVERY_INSTRUCTION = "上一步没有取得可用结果。使用不同的可用工具或方法，不要重复已失败或已完成的操作。没有工具或可靠替代路径时，明确说明无法执行和原因。"
+        /** 超时恢复：明确告诉模型上一轮为什么没结果，并压制步骤数，避免再次撞同一时限。 */
+        const val TIMEOUT_RECOVERY_INSTRUCTION = "上一轮模型请求超时或未返回可用结果。请改用更短的规划（减少步骤、缩小范围、直接给出结论）后重试；确实无法继续时说明原因。"
     }
 
     /**
