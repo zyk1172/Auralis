@@ -23,7 +23,10 @@ jobs:
     # Match the Xcode 27 toolchain used for local validation. The older
     # macos-15/Xcode 16.4 Swift frontend crashes while lowering AppShell.
     runs-on: xcode-27
-    timeout-minutes: 60
+    # 这个 job 串行跑完整 Swift 包测试（冷构建 + 全部用例约 50 分钟）之后还要
+    # 做 4 次 xcodebuild，60 分钟会在最后几步被整体取消——之前的「47 分钟无输出
+    # 后 cancel」就是这个超时，不是测试挂死。留出构建余量。
+    timeout-minutes: 90
     env:
       XCODEGEN_VERSION: "2.46.0"
       XCODEGEN_SHA256: "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
