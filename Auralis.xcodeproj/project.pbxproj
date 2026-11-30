@@ -94,6 +94,7 @@
 		7177767FD740450384337E5D /* AuralisUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AuralisUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		755404A1DB56C96714E863E6 /* MacShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacShortcuts.swift; sourceTree = "<group>"; };
 		76B4E352F42FB8F4D9AB23F6 /* AuralisMusicHapticsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuralisMusicHapticsUITests.swift; sourceTree = "<group>"; };
+		7B45A4A2CAEE20A53F1C19BF /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		7B87C44172F90CDF28E3168B /* AuralisCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AuralisCore; path = Packages/AuralisCore; sourceTree = SOURCE_ROOT; };
 		7E92EE0F5FD4F611D1678C3B /* Auralis.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Auralis.entitlements; sourceTree = "<group>"; };
 		81C4189C98077B90973200D9 /* AuralisLiveActivity.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AuralisLiveActivity.entitlements; sourceTree = "<group>"; };
@@ -200,6 +201,14 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		3B00FCB753D7649C8432326B /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				7B45A4A2CAEE20A53F1C19BF /* Base.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		4DF424F447C2A4CB34608954 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
@@ -230,6 +239,7 @@
 			isa = PBXGroup;
 			children = (
 				FDF4D24E5D9D9257188790F6 /* Apps */,
+				3B00FCB753D7649C8432326B /* Config */,
 				16141DF33A55B5DEAB3F803B /* Packages */,
 				DDF6112E55A994E16EB90615 /* Frameworks */,
 				ED8C66EA7071741330E084BF /* Products */,
@@ -624,6 +634,7 @@
 		};
 		12A67F8CD441D558B3416F1E /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7B45A4A2CAEE20A53F1C19BF /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -846,6 +857,7 @@
 		};
 		88D4D0C2938D47CBF1E7BA2E /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7B45A4A2CAEE20A53F1C19BF /* Base.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

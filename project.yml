@@ -12,6 +12,11 @@ options:
 configs:
   Debug: debug
   Release: release
+# Shared base config that optionally includes the git-ignored Config/Local.xcconfig.
+# Signing values (DEVELOPMENT_TEAM) must live there, never in the committed project.
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
