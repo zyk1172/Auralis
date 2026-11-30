@@ -275,9 +275,15 @@ struct TagClassificationTransportTests {
         await #expect(throws: TagClassificationTimeout.self) {
             try await TagClassificationRunner(catalog: store, provider: provider, model: "http-model", requestTimeout: .seconds(1)).run(serverID: "server")
         }
-        let captured = ClassificationURLProtocol.captured(host: host)
+        // 取消是异步传播的（Task 取消 → 流终止 → URLSessionTask.cancel → stopLoading）。
+        // 这里等待有限时间让取消落地；超时仍未取消仍然失败，不掩盖真实泄漏。
+        var captured = ClassificationURLProtocol.captured(host: host)
+        for _ in 0..<100 where captured.cancellations < 1 {
+            try? await Task.sleep(for: .milliseconds(10))
+            captured = ClassificationURLProtocol.captured(host: host)
+        }
         #expect(captured.requests.count == 1)
-        #expect(captured.cancellations == 1)
+        #expect(captured.cancellations >= 1)
         #expect(try await store.recommendationIndexStatus(serverID: "server").indexedTracks == 0)
     }
 

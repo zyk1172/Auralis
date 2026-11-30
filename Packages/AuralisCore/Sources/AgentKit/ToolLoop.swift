@@ -16,7 +16,7 @@ import LocalCatalog
 public struct ToolLoop {
     /// 单个工具调用的全局等待上限。具体工具可以声明更短的执行档位；
     /// 超时会形成结构化失败结果回灌给 Agent，由它改走其它路径，而不是结束整项任务。
-    public static let toolExecutionTimeout: TimeInterval = 10 * 60
+    public static let toolExecutionTimeout: TimeInterval = 6 * 60
     /// 各类模型事件独立计时。一次完整任务没有累计墙钟截止时间。
     public static let roundTimeout: TimeInterval = 6 * 60
     public static let extendedRoundTimeout: TimeInterval = 10 * 60
@@ -1057,8 +1057,11 @@ public struct ToolLoop {
                 await emit(AgentChatMessage(role: .assistant, messages: [.text("已取消。")]))
                 return
             } catch {
-                let reply = observations.stoppedReply(reason: "模型服务未能继续处理：\(errorText(error))")
-                await emit(AgentChatMessage(role: .assistant, messages: [.error(reply)]))
+                // 非超时 Provider 故障不擅自改协议：明确报告失败，不改写成离线/关键词路径。
+                await emit(AgentChatMessage(
+                    role: .assistant,
+                    messages: [.error("AI Provider 请求失败：\(errorText(error))")]
+                ))
                 return
             }
 
@@ -1079,7 +1082,14 @@ public struct ToolLoop {
                 ? parseActions(from: streamedText) : []
             if nativeCalls.isEmpty, textActions.isEmpty {
                 let answer = streamedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let needsEvidence = requiresToolEvidence && observations.latestRead == nil && !hasHostedEvidence
+                // 证据门禁只针对“完全没有尝试取数就下结论”的回答：模型本轮一次工具
+                // 调用都没发出时，读请求的回答极可能是凭空编造的。真正尝试过（哪怕
+                // 被拒绝、超时或没有新结果）之后仍选择收尾的回答，属于模型在已有
+                // 失败结果之上做出的判断，应原样交给用户，不能整段丢弃。
+                let needsEvidence = requiresToolEvidence
+                    && observations.latestRead == nil
+                    && !hasHostedEvidence
+                    && toolSteps == 0
                 if !didAutomaticToolExpansion, provider.capabilities.toolMode != .none,
                    outcome.termination.kind != .refused,
                    needsEvidence || shouldAutomaticallyExpandToolSurface(
@@ -1255,7 +1265,7 @@ public struct ToolLoop {
                     observations.noteFailure("所需工具尚未加载。")
                     resultMessages.append(toolResultMessage(
                         callID: call.id,
-                        content: "（工具执行结果）\(call.name)：工具尚未加载，请先调用 tool_search。",
+                        content: "（工具执行结果）\(call.name)：该工具尚未加载到本轮工具 schema，请先调用 tool_search 发现并加载。",
                         native: nativeMode
                     ))
                     continue
@@ -1506,7 +1516,7 @@ public struct ToolLoop {
                         return
                     }
                 }
-                if result.success, descriptor.permission != .readOnly {
+                if descriptor.permission != .readOnly, result.success || result.hasIndeterminateSideEffect {
                     await log(AgentActionRecord(toolName: call.name, permission: descriptor.permission, summary: result.summary))
                 }
             }
@@ -1538,7 +1548,14 @@ public struct ToolLoop {
 
             conversation.append(contentsOf: resultMessages)
             let stalled = observations.finishRound(advanced: advanced)
-            if stalled >= max(2, convergencePolicy.maxNoProgressRounds) {
+            // 停滞只做诊断：同类调用反复没有新结果时，继续尝试还是收尾由模型决定。
+            // 只保留一个远高于正常交互轮次的安全阀，防止模型死循环空转。
+            // legacyPermissive 把 maxNoProgressRounds 设成 Int.max，直接乘会整数溢出，
+            // 因此用 reportingOverflow 计算，溢出即视为没有安全阀。
+            let (scaledStallLimit, stallScaleOverflowed) = convergencePolicy.maxNoProgressRounds
+                .multipliedReportingOverflow(by: 8)
+            let stallSafetyValve = stallScaleOverflowed ? Int.max : max(24, scaledStallLimit)
+            if stalled >= stallSafetyValve {
                 let reason = observations.lastFailure ?? "尝试其它方法后仍没有取得新结果。"
                 await emit(AgentChatMessage(role: .assistant, messages: [.error(observations.stoppedReply(reason: reason))]))
                 return
@@ -2032,7 +2049,11 @@ public struct ToolLoop {
                         conversation.append(AIMessage(role: .user, content: "系统恢复：\(recovery.message)"))
                         continue
                     }
-                    let reply = observations.stoppedReply(reason: "模型服务未能继续处理：\(Self.errorText(error))")
+                    // Provider 协议在请求前已经确定。非超时网络瞬时错误已由
+                    // streamWithFallback 按同一协议重试；失败后不能在同一任务里
+                    // 改写成另一种协议，也不能降级成本地关键词搜索。
+                    let prefix = nativeMode ? "原生工具协议请求失败" : "AI 服务暂时不可用"
+                    let reply = "\(prefix)：\(Self.errorText(error))；已完成可用恢复尝试，未切换工具协议。"
                     taskState.errorState = reply
                     taskState.status = .failed
                     await state(taskState)
@@ -2224,7 +2245,9 @@ public struct ToolLoop {
                 let deterministicSummary = activeSkill != nil
                     ? Self.skillCompletionMessage(activeSkill)
                     : Self.deterministicCompletionSummary(policy: policy, presentation: presentation)
-                let finalText = observations.mutationReply() ?? (reply.isEmpty ? deterministicSummary : reply)
+                // 模型收尾文字优先，只有模型没有文字时才退回核验回执/确定性摘要；
+                // 已提交但失败的写操作仍会追加，避免把失败描述成成功。
+                let finalText = observations.finalAnswer(reply.isEmpty ? deterministicSummary : reply)
                 if !finalText.isEmpty {
                     await emit(AgentChatMessage(role: .assistant, messages: [.text(finalText)]))
                 }
@@ -2271,7 +2294,7 @@ public struct ToolLoop {
                     if let finalMessage = presentation.finalMessage() {
                         await emit(AgentChatMessage(role: .assistant, messages: [finalMessage]))
                     }
-                    await emit(AgentChatMessage(role: .assistant, messages: [.text(observations.mutationReply() ?? reply)]))
+                    await emit(AgentChatMessage(role: .assistant, messages: [.text(observations.finalAnswer(reply))]))
                     return
                 case let .continueTask(instruction):
                     completionRepairAttempts += 1
@@ -2292,13 +2315,15 @@ public struct ToolLoop {
                     continue
                 case let .fail(message):
                     taskState.status = .insufficient
-                    let reply = observations.stoppedReply(reason: observations.lastFailure ?? message)
-                    taskState.errorState = reply
+                    taskState.errorState = message
                     taskState.updatedAt = .now
                     await state(taskState)
+                    // 完成校验失败属于任务结果，不是 UI 级故障：errorState 留给诊断，
+                    // 聊天窗口用正常 assistant 文本说明哪里未完成，避免把 Runtime
+                    // 内部校验以红色错误泄漏给用户，也不把未核验的说法当成回答输出。
                     await emit(AgentChatMessage(
                         role: .assistant,
-                        messages: [.error(reply)]
+                        messages: [.text("这次任务没有完整执行完成：\(message)")]
                     ))
                     return
                 }
@@ -2755,6 +2780,17 @@ public struct ToolLoop {
                 } else if result.success, result.permission != .readOnly {
                     ws.recordSuccessfulSideEffect(tool: call.name, args: stringArguments, summary: result.summary)
                 }
+                // 写操作必须进操作日志：这是「批准后执行了什么」的唯一审计来源，
+                // 也是 UI 操作记录列表的数据来源。已确认生效、以及「已提交但结果
+                // 未知」的写操作都要留痕——后者恰恰最需要审计；只有明确失败
+                // （确认没有副作用）才不记录。
+                if descriptor.permission != .readOnly, result.success || result.hasIndeterminateSideEffect {
+                    await log(AgentActionRecord(
+                        toolName: call.name,
+                        permission: descriptor.permission,
+                        summary: result.summary
+                    ))
+                }
                 if result.success {
                     diagnostics.recordToolSuccess()
                 } else if let code = result.failure?.code {
@@ -2976,9 +3012,10 @@ public struct ToolLoop {
                 return
             }
 
-            if pendingMutationFinalization,
-               duplicateMutationFinalization ||
-                (convergencePolicy != .legacyPermissive && !requestHasMultipleTargets && !requiredCompletionOperations.isEmpty),
+            // 只在「模型在成功写操作之后又发了完全相同的调用」时提前收尾：
+            // 幂等保护仍然生效，但不把这条内部恢复细节变成第二轮用户可见操作。
+            // 一次成功写入不等于请求已完成——模型仍然需要收到真实工具结果才能收尾。
+            if pendingMutationFinalization, duplicateMutationFinalization,
                unresolvedCalls == 0, !observations.unverifiedWrite, activeSkill == nil {
                 _ = AgentCompletionEvaluator.markFactsSatisfied(
                     state: &taskState,
@@ -2991,10 +3028,19 @@ public struct ToolLoop {
                 if let finalMessage = presentation.finalMessage() {
                     finalMessages.append(finalMessage)
                 }
-                let summary = observations.mutationReply() ?? observations.confirmedWrites.filter { !$0.isEmpty }.joined(separator: "\n")
-                finalMessages.append(.text(summary.isEmpty
-                    ? Self.deterministicCompletionSummary(policy: policy, presentation: presentation)
-                    : summary))
+                // 收尾以确定性摘要领起（说明任务已完成到哪一步），回执作为补充事实，
+                // 而不是把逐条执行回执当成整段回答。
+                let completionSummary = Self.deterministicCompletionSummary(policy: policy, presentation: presentation)
+                let receipt = observations.mutationReply() ?? ""
+                let text: String
+                if completionSummary.isEmpty {
+                    text = receipt
+                } else if receipt.isEmpty || receipt == completionSummary {
+                    text = completionSummary
+                } else {
+                    text = "\(completionSummary)\n\(receipt)"
+                }
+                finalMessages.append(.text(text))
                 await emit(AgentChatMessage(
                     role: .assistant,
                     messages: finalMessages
@@ -3003,7 +3049,15 @@ public struct ToolLoop {
             }
 
             let stalled = observations.finishRound(advanced: advanced)
-            if stalled >= max(2, convergencePolicy.maxNoProgressRounds) {
+            // 停滞只做诊断：普通任务不设“连续 N 轮没有新结果就中止”的硬上限，
+            // 换路径还是收尾由模型决定（同类搜索反复无结果也必须由模型自己停）。
+            // 这里仅保留一个远高于正常交互轮次的安全阀，防止模型真死循环时空转。
+            // legacyPermissive 把 maxNoProgressRounds 设成 Int.max，直接乘会整数溢出，
+            // 因此用 reportingOverflow 计算，溢出即视为没有安全阀。
+            let (scaledStallLimit, stallScaleOverflowed) = convergencePolicy.maxNoProgressRounds
+                .multipliedReportingOverflow(by: 8)
+            let stallSafetyValve = stallScaleOverflowed ? Int.max : max(24, scaledStallLimit)
+            if stalled >= stallSafetyValve {
                 let reason = observations.lastFailure ?? "尝试其它方法后仍没有取得新结果。"
                 let reply = observations.stoppedReply(reason: reason)
                 taskState.status = .insufficient
@@ -3663,7 +3717,21 @@ public struct ToolLoop {
 
         let reasoningOnly = !streamed.reasoningText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         await onRecovery("模型已结束本轮，但没有给出正文或工具调用，正在请求可用的结果。")
-        return try await completeRecovery(provider: provider, from: request, answerOnly: reasoningOnly)
+        var recovered = try await completeRecovery(provider: provider, from: request, answerOnly: reasoningOnly)
+        if recovered.answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           recovered.toolCalls.isEmpty {
+            // 修复轮仍然只有空正文：再要一次「只输出最终答案」。两轮都拿不到可显示
+            // 正文才按 Provider 故障处理，不能把空回答当成任务完成交给用户。
+            recovered = try await completeRecovery(provider: provider, from: request, answerOnly: true)
+            if recovered.answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               recovered.toolCalls.isEmpty {
+                throw AIProviderError.malformedResponse(
+                    detail: "模型未产生可显示正文，且最终回答修复未产生可显示正文",
+                    retryable: false
+                )
+            }
+        }
+        return recovered
     }
 
     private static func completeRecovery(
@@ -3808,7 +3876,15 @@ public struct ToolLoop {
             payload: result.payload,
             permissions: context.privacyPermissions
         )
-        let status = result.mutationReceipt?.statusText ?? (result.success ? "成功" : "失败")
+        // 已确认回执对模型而言就是「成功」；只有未确认/未知状态才需要额外标注，
+        // 否则模型会把「已确认生效」当成一种不确定结果。
+        let status: String
+        switch result.mutationReceipt {
+        case .confirmed, .none:
+            status = result.success ? "成功" : "失败"
+        case let receipt?:
+            status = receipt.statusText
+        }
 
         guard missingCategories.isEmpty else {
             return "（工具执行结果）\(callName): \(status) - 详细结果按隐私设置保留在本地。"
@@ -3823,7 +3899,6 @@ public struct ToolLoop {
         }
         return text
     }
-
 
     /// 把结构化消息（卡片）转成模型可读的文本，使工具结果中的歌曲清单可见。
     /// 可见窗口是 targetCount 感知的：用户要求 N 首时，模型至少能看到

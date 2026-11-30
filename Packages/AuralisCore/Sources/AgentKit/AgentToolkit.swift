@@ -215,6 +215,21 @@ public struct AgentToolkit {
             let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
             let localTrack = try? await catalog.getTrack(gid)
             let detail = allowsMetadata ? localTrack.map { "\($0.title) · \($0.artistName)" } ?? "在线曲目" : "已开始播放"
+            // 本地目录没有这首歌时直接走服务器在线流播，不要求先同步/下载。
+            // 必须在这里分流：playTrackWithReceipt 的默认顺序是先本地播放器，
+            // 只要本地播放器对任意 ID 都返回成功，服务器回退就永远不会发生。
+            guard localTrack != nil else {
+                let payload: AgentMessage = .actionPreview(title: "播放", detail: detail)
+                if await bridge.playServerTrack(globalID: gid) {
+                    return mutationToolResult(call, descriptor, .confirmed("开始播放（服务器在线流播）"), payload: payload)
+                }
+                return mutationToolResult(
+                    call,
+                    descriptor,
+                    .failed("未找到该歌曲：服务器上也没有这首歌；请先用 server_search 确认可播放的曲目"),
+                    payload: payload
+                )
+            }
             return mutationToolResult(call, descriptor, await bridge.playTrackWithReceipt(globalID: gid), payload: .actionPreview(title: "播放", detail: detail))
         case "playAlbum":
             let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
@@ -1116,6 +1131,17 @@ public struct AgentToolkit {
             return .ok(call, descriptor, "当前无播放", .text("当前没有正在播放的歌曲"))
         case "playback_play_song":
             let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
+            // 与 playTrack 一致：本地目录没有该 ID 时直接走服务器在线流播回退。
+            guard (try? await catalog.getTrack(gid)) != nil else {
+                if await bridge.playServerTrack(globalID: gid) {
+                    return mutationToolResult(call, descriptor, .confirmed("开始播放（服务器在线流播）"))
+                }
+                return mutationToolResult(
+                    call,
+                    descriptor,
+                    .failed("未找到该歌曲：服务器上也没有这首歌；请先用 server_search 确认可播放的曲目")
+                )
+            }
             return mutationToolResult(call, descriptor, await bridge.playTrackWithReceipt(globalID: gid))
         case "playback_play_album":
             let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
