@@ -159,11 +159,10 @@ final class AuralisMusicHapticsUITests: XCTestCase {
         XCTAssertTrue(progress.waitForExistence(timeout: 5))
         progress.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: progress.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)))
-        let seekFinished = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value BEGINSWITH %@", "0:01 /"),
-            object: progress
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [seekFinished], timeout: 5), .completed, "Seek must finish within the first three seconds before Previous is tapped")
+        let seekFinished = waitUntil(timeout: 5) {
+            ((progress.value as? String) ?? "").hasPrefix("0:01 /")
+        }
+        XCTAssertTrue(seekFinished, "Seek must finish within the first three seconds before Previous is tapped")
 
         let previous = app.buttons["auralis.nowPlaying.previous"].firstMatch
         XCTAssertTrue(previous.waitForExistence(timeout: 5), "Previous button is missing")
@@ -226,12 +225,10 @@ final class AuralisMusicHapticsUITests: XCTestCase {
         scroll.swipeUp(velocity: .slow)
         // 应用在真实浏览窗口内记录原生滚动偏移及歌词推进；AX 查询再慢也不会
         // 将合法的五秒后恢复跟随误判为回跳，或查找已被播放进度越过的固定行。
-        let sample = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value BEGINSWITH %@", "passed:"),
-            object: scroll
-        )
-        let result = XCTWaiter.wait(for: [sample], timeout: 30)
-        XCTAssertEqual(result, .completed, "Playback must advance while the manual viewport stays within 3pt; actual sample: \(String(describing: scroll.value))")
+        let result = waitUntil(timeout: 30) {
+            ((scroll.value as? String) ?? "").hasPrefix("passed:")
+        }
+        XCTAssertTrue(result, "Playback must advance while the manual viewport stays within 3pt; actual sample: \(String(describing: scroll.value))")
         let evidence = XCTAttachment(string: String(describing: scroll.value))
         evidence.name = "Native lyrics viewport and playback sample"
         evidence.lifetime = .keepAlways
@@ -261,12 +258,11 @@ final class AuralisMusicHapticsUITests: XCTestCase {
             XCTFail("Pulling lyrics down must keep the player open; hierarchy: \(app.debugDescription)")
             return
         }
-        let sample = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "passed:hide-and-show-during-drag"),
-            object: scroll
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [sample], timeout: 15), .completed,
-                       "Chrome must resize the lyrics viewport before finger lift; actual: \(String(describing: scroll.value))")
+        let chromeResized = waitUntil(timeout: 15) {
+            (scroll.value as? String) == "passed:hide-and-show-during-drag"
+        }
+        XCTAssertTrue(chromeResized,
+                      "Chrome must resize the lyrics viewport before finger lift; actual: \(String(describing: scroll.value))")
         print("Native lyrics Chrome timing: \(String(describing: scroll.value))")
         let evidence = XCTAttachment(string: String(describing: scroll.value))
         evidence.name = "Lyrics controls change layout during the native drag"
@@ -284,8 +280,10 @@ final class AuralisMusicHapticsUITests: XCTestCase {
             let scroll = app.scrollViews["auralis.nowPlaying.lyricsScroll"].firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 10))
             scroll.swipeUp(velocity: velocity)
-            let sample = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "coast:"), object: scroll)
-            XCTAssertEqual(XCTWaiter.wait(for: [sample], timeout: 20), .completed)
+            let coasted = waitUntil(timeout: 20) {
+                ((scroll.value as? String) ?? "").hasPrefix("coast:")
+            }
+            XCTAssertTrue(coasted, "A flick must coast natively; actual: \(String(describing: scroll.value))")
             let value = try XCTUnwrap(scroll.value as? String)
             return try XCTUnwrap(Double(value.replacingOccurrences(of: "coast:", with: "")))
         }
@@ -306,8 +304,10 @@ final class AuralisMusicHapticsUITests: XCTestCase {
         print("Portrait pager before the lyrics command: \(String(describing: pager.value))")
         button.tap()
         XCTAssertTrue(pager.waitForExistence(timeout: 10))
-        let sample = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "animated-horizontal-offset"), object: pager)
-        XCTAssertEqual(XCTWaiter.wait(for: [sample], timeout: 15), .completed, "The button must animate real horizontal geometry, not only update its selected state; actual: \(String(describing: pager.value))")
+        let animated = waitUntil(timeout: 15) {
+            (pager.value as? String) == "animated-horizontal-offset"
+        }
+        XCTAssertTrue(animated, "The button must animate real horizontal geometry, not only update its selected state; actual: \(String(describing: pager.value))")
     }
 
     func testLandscapeArtworkIsLargerAndRetainsEdgeClearance() throws {
@@ -331,9 +331,11 @@ final class AuralisMusicHapticsUITests: XCTestCase {
         print("Landscape pager before the lyrics command: \(String(describing: pager.value))")
         app.buttons["auralis.nowPlaying.lyrics"].firstMatch.tap()
         XCTAssertTrue(app.scrollViews["auralis.nowPlaying.lyricsScroll"].firstMatch.waitForExistence(timeout: 5))
-        let motion = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "animated-horizontal-offset"), object: pager)
-        XCTAssertEqual(XCTWaiter.wait(for: [motion], timeout: 15), .completed,
-                       "Landscape must animate within the right column; actual: \(String(describing: pager.value))")
+        let motion = waitUntil(timeout: 15) {
+            (pager.value as? String) == "animated-horizontal-offset"
+        }
+        XCTAssertTrue(motion,
+                      "Landscape must animate within the right column; actual: \(String(describing: pager.value))")
         XCTAssertTrue(artwork.exists, "The enlarged cover must remain beside landscape lyrics")
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Landscape artwork and lyrics"
@@ -371,8 +373,8 @@ final class AuralisMusicHapticsUITests: XCTestCase {
         try assertNoInsetSeams(in: artworkShot.image, windowWidth: app.frame.width, name: "artwork")
 
         app.buttons["auralis.nowPlaying.lyrics"].firstMatch.tap()
-        let immersive = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: playPause)
-        XCTAssertEqual(XCTWaiter.wait(for: [immersive], timeout: 10), .completed)
+        let immersive = waitUntil(timeout: 10) { !playPause.exists }
+        XCTAssertTrue(immersive, "Lyrics mode must hide the player controls")
         let lyricsShot = app.screenshot()
         let lyricsAttachment = XCTAttachment(screenshot: lyricsShot)
         lyricsAttachment.name = "Player backdrop — lyrics"
@@ -502,29 +504,37 @@ final class AuralisMusicHapticsUITests: XCTestCase {
         )
     }
 
+    /// 主动轮询元素的即时状态。
+    ///
+    /// 这里刻意不用 `XCTNSPredicateExpectation`：它只在被观察对象发出 KVO 变更时
+    /// 重新求值，而 `XCUIElement` 的 `label` / `value` 并不是 KVO 属性。查询本身
+    /// 又要几百毫秒，runner 一忙就会一路等到超时——失败信息里打印出来的目标值
+    /// 往往早就已经对了（例如 "actual label: 暂停"）。
+    ///
+    /// 这些断言真正关心的是「应用最终有没有进入该状态」，所以直接按间隔重读。
+    @discardableResult
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return condition()
+    }
+
     private func waitForLabelContaining(_ expected: String, element: XCUIElement, timeout: TimeInterval = 5, message: String) {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", expected),
-            object: element
-        )
-        let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
-        XCTAssertEqual(
-            result,
-            .completed,
-            result == .completed ? message : "\(message); actual label: \(element.label)"
+        let matched = waitUntil(timeout: timeout) { element.label.contains(expected) }
+        XCTAssertTrue(
+            matched,
+            matched ? message : "\(message); actual label: \(element.label)"
         )
     }
 
     private func waitForValue(_ expected: String, element: XCUIElement, message: String) {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", expected),
-            object: element
-        )
-        let result = XCTWaiter.wait(for: [expectation], timeout: 5)
-        XCTAssertEqual(
-            result,
-            .completed,
-            result == .completed ? message : "\(message); actual value: \(String(describing: element.value))"
+        let matched = waitUntil(timeout: 5) { (element.value as? String) == expected }
+        XCTAssertTrue(
+            matched,
+            matched ? message : "\(message); actual value: \(String(describing: element.value))"
         )
     }
 
