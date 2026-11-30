@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.1.1 — 2026-12-01
+
+维护版本。App 版本 `1.1.1 (5)`，版本号统一由仓库根目录 `VERSION` 派生
+（iOS / iPadOS / macOS / Android 共用同一 `MARKETING_VERSION` 与 `BUILD_NUMBER`）。
+
+### Fixed
+
+- **AI 助手收尾回答被回执覆盖**：写操作（播放、删歌单、改队列）执行后，模型的收尾回答
+  曾被逐条「开始播放」回执整段替换。现在模型回答优先，回执仅在模型没有给出回答时兜底，
+  已提交但失败的写操作仍会追加，避免把失败说成成功。
+- **单步等待上限被改成 600 秒**：恢复「轮次与工具期限 360 秒」的架构约定。
+- **同类调用被提前中止**：连续多轮没有新结果时不再由 Runtime 硬性中断，改由模型决定换路径
+  还是收尾，只保留远高于正常交互轮次的安全阀。
+- **本地目录没有的歌无法播放**：`playTrack` / `playback_play_song` 再次按「本地没有就直连
+  服务器在线流播」分流，无需先同步或下载。
+- **写操作没有进操作记录**：成功的写操作重新写入 `AgentActionRecord`；已提交但结果未知的
+  写操作也会留痕，明确失败的不记录。
+- **完成校验失败被当成红色错误**：改为普通 assistant 文本说明「这次任务没有完整执行完成」，
+  不再把 Runtime 内部校验当成 UI 故障。
+- **推理模型只回思考不回正文**：流式返回空正文时按「禁用推理的最终回答修复」再请求一次，
+  两轮都拿不到正文才报 Provider 失败。
+- **不可逆删除的重复调用**：模型在成功写操作后重复发出完全相同的调用时，幂等保护仍生效，
+  并直接以已完成状态收尾，不再多走一轮规划。
+
+### Changed
+
+- `DEVELOPMENT_TEAM` 移出 `project.pbxproj`，改由被忽略的 `Config/Local.xcconfig` 提供，
+  协作方与 CI 不再因为签名设置漂移而生成不一致的工程。
+- String Catalog 与 Xcode 抽取结果同步，补齐新增键的英文与繁体中文翻译。
+
+### 发布产物
+
+macOS 未签名 DMG、Android 手机 / TV APK 挂在 GitHub Release 上；iOS / iPadOS 经
+App Store Connect API 上传，不作为 Release 附件分发。文件名与校验值见该 Release 的说明与
+`SHA256SUMS.txt`（命名规则见 `Docs/Release.md`）。
+
 ## 1.1.0 — 2026-09-06
 
 iOS 最低版本提升至 26.0（iPad 与 iPhone 共用原生 `NavigationStack` Shell）。App 版本 `1.1.0 (4)`，

@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+name: Publish iOS to App Store Connect
+
+# 只用 App Store Connect API 上传，不依赖 Xcode 图形界面。
+# 这是一个手动触发的 workflow：GitHub Release 只承载 macOS DMG 与 Android APK。
+#
+# 需要的仓库 Secrets（在 Settings → Secrets and variables → Actions 配置）：
+#   ASC_KEY_ID          App Store Connect API Key ID（10 位）
+#   ASC_ISSUER_ID       Issuer ID（UUID）
+#   ASC_KEY_P8_BASE64   AuthKey_<KEY_ID>.p8 的 base64（`base64 -i AuthKey_XXX.p8 | pbcopy`）
+#   APPLE_TEAM_ID       开发者团队 ID（10 位）
+#   BUILD_CERT_P12_BASE64    Apple Distribution 证书 .p12 的 base64
+#   BUILD_CERT_PASSWORD      .p12 导出密码
+#
+# 缺少任何一个 secret 时 job 会直接失败并说明缺什么，不会装作上传成功。
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "要上传的版本 tag，例如 v1.1.1（必须已存在且与 VERSION 一致）"
+        required: true
+        type: string
+
+concurrency:
+  group: auralis-ios-publish-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: Archive and upload iOS build
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      BUILD_CERT_P12_BASE64: ${{ secrets.BUILD_CERT_P12_BASE64 }}
+      BUILD_CERT_PASSWORD: ${{ secrets.BUILD_CERT_PASSWORD }}
+      XCODEGEN_VERSION: "2.46.0"
+      XCODEGEN_SHA256: "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
+    steps:
+      - name: Require publishing secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 APPLE_TEAM_ID BUILD_CERT_P12_BASE64 BUILD_CERT_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then missing+=("${name}"); fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::缺少 secrets：${missing[*]}。请按 Docs/Release.md 配置后再触发。"
+            exit 1
+          fi
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+          fetch-depth: 0
+
+      - name: Validate tag and version
+        run: python3 Scripts/version.py check --tag "${{ inputs.release_tag }}"
+
+      - name: Generate Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/xcodegen-${XCODEGEN_VERSION}.zip"
+          install_dir="${RUNNER_TEMP}/xcodegen-${XCODEGEN_VERSION}"
+          curl --fail --location --retry 3 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip" \
+            --output "${archive}"
+          printf '%s  %s\n' "${XCODEGEN_SHA256}" "${archive}" | shasum -a 256 --check
+          mkdir -p "${install_dir}"
+          unzip -q "${archive}" -d "${install_dir}"
+          "${install_dir}/xcodegen/bin/xcodegen" generate
+
+      - name: Import distribution certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          keychain="${RUNNER_TEMP}/auralis-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          cert_path="${RUNNER_TEMP}/distribution.p12"
+          # macOS 自带 base64 不支持 --decode，用 openssl 更稳。
+          printf '%s' "${BUILD_CERT_P12_BASE64}" | openssl base64 -d -A > "${cert_path}"
+
+          security create-keychain -p "${keychain_password}" "${keychain}"
+          security set-keychain-settings -lut 1800 "${keychain}"
+          security unlock-keychain -p "${keychain_password}" "${keychain}"
+          security import "${cert_path}" -k "${keychain}" -P "${BUILD_CERT_PASSWORD}" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "${keychain_password}" "${keychain}" >/dev/null
+          security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
+          rm -f "${cert_path}"
+
+      - name: Write App Store Connect API key
+        shell: bash
+        run: |
+          set -euo pipefail
+          # altool --apiKey 只在这几个固定目录里找 p8，写进 ~/.appstoreconnect/private_keys 才认。
+          key_dir="${HOME}/.appstoreconnect/private_keys"
+          mkdir -p "${key_dir}"
+          key_path="${key_dir}/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "${ASC_KEY_P8_BASE64}" | openssl base64 -d -A > "${key_path}"
+          chmod 600 "${key_path}"
+          echo "ASC_KEY_PATH=${key_path}" >> "${GITHUB_ENV}"
+
+      - name: Archive, export and upload
+        env:
+          VERSION_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          bash Scripts/publish_appstore.sh
+
+      - name: Remove signing keychain and API key
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/auralis-signing.keychain-db" 2>/dev/null || true
+          rm -f "${HOME}/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" 2>/dev/null || true
+          rm -rf "${RUNNER_TEMP}/distribution.p12" 2>/dev/null || true

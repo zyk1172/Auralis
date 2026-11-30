@@ -10,13 +10,20 @@ android {
     namespace = "com.auralis.mobile"
     compileSdk = 36
 
+    // 版本号的唯一来源是仓库根目录的 VERSION（与 iOS / macOS 共用）。
+    // 显式 -PauralisVersionName/-PauralisVersionCode 仍然优先，便于单次实验构建。
+    val releaseVersionEntries: Map<String, String> = rootProject.file("../VERSION")
+        .takeIf { it.isFile }
+        ?.readLines()
+        ?.map(String::trim)
+        ?.filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
+        ?.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+        ?: emptyMap()
     val buildVersionName = providers.gradleProperty("auralisVersionName")
-        .orElse(providers.environmentVariable("GITHUB_RUN_NUMBER").map { "0.1.0-ci.$it" })
-        .orElse("0.1.0")
+        .orElse(releaseVersionEntries["MARKETING_VERSION"] ?: "0.1.0")
         .get()
     val buildVersionCode = providers.gradleProperty("auralisVersionCode")
-        .orElse(providers.environmentVariable("GITHUB_RUN_NUMBER"))
-        .orElse("1")
+        .orElse(releaseVersionEntries["BUILD_NUMBER"] ?: "1")
         .get()
         .toIntOrNull()
         ?.also { require(it > 0) { "auralisVersionCode must be a positive integer" } }

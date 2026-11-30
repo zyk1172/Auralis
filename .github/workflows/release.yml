@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-name: Auralis Test Release
+name: Auralis Release
+
+# 通过推送 v* tag（或手动指定 tag）产出并发布一个版本：
+#   - macOS：未签名 DMG（永久可下载，不依赖任何短期签名/描述文件）
+#   - Android：手机与 TV 的可安装 APK
+#   - iOS/iPadOS：不在这里发布，走 publish-ios.yml（App Store Connect API）
+# 版本号来自仓库根目录 VERSION，tag 必须与之严格对应。
 
 on:
   push:
@@ -8,12 +14,12 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "已有的版本 tag，例如 v1.2.0"
+        description: "已有版本 tag，例如 v1.1.1（必须与 VERSION 一致）"
         required: true
         type: string
 
 concurrency:
-  group: auralis-test-release-${{ github.ref }}
+  group: auralis-release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -28,54 +34,39 @@ jobs:
       version_name: ${{ steps.release.outputs.version_name }}
       version_code: ${{ steps.release.outputs.version_code }}
     steps:
-      - name: Checkout repository metadata
+      - name: Checkout release tag
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.release_tag || github.ref }}
 
-      - name: Validate release tag
+      - name: Validate tag and version
         id: release
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            tag="${INPUT_TAG}"
-          else
-            tag="${GITHUB_REF_NAME}"
-          fi
-
-          if [[ ! "${tag}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Release tags must use stable semver, for example v1.2.0; got ${tag}" >&2
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::发布 tag 必须是 vX.Y.Z，例如 v1.1.1；实际为 ${tag}" >&2
             exit 1
           fi
-
           if ! git rev-parse --verify "refs/tags/${tag}^{commit}" >/dev/null 2>&1; then
-            echo "::error::The release tag does not exist in this checkout: ${tag}" >&2
+            echo "::error::该 tag 在本次检出中不存在：${tag}" >&2
             exit 1
           fi
-
-          version_name="${BASH_REMATCH[1]}"
-          {
-            echo "tag=${tag}"
-            echo "version_name=${version_name}"
-            echo "version_code=${GITHUB_RUN_NUMBER}"
-          } >> "${GITHUB_OUTPUT}"
+          python3 Scripts/version.py check --tag "${tag}"
+          python3 Scripts/version.py export --format github >> "${GITHUB_OUTPUT}"
 
   android:
-    name: Android debug APKs
+    name: Android APKs
     needs: metadata
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
       run:
         working-directory: android
-    env:
-      RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
-      VERSION_NAME: ${{ needs.metadata.outputs.version_name }}
-      VERSION_CODE: ${{ needs.metadata.outputs.version_code }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v4
@@ -99,6 +90,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Accept Android SDK licenses and install build tools
+        working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
           sdkmanager="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
@@ -108,45 +100,25 @@ jobs:
           yes | "${sdkmanager}" --licenses >/dev/null 2>&1 || true
           "${sdkmanager}" "platforms;android-36" "build-tools;35.0.0" >/dev/null
 
-      - name: Run Android tests and build installable APKs
+      - name: Run Android unit tests
         run: |
           set -euo pipefail
-          # 同时产出 debug 与 perf 两种变体：
-          # - debug：便于带日志排查；
-          # - perf ：非 debuggable + R8 优化 + 资源收缩（debug 签名），这才是流畅性与崩溃
-          #   结论应该基于的产物。仅交付 debug 会让所有性能反馈都被调试开销污染。
-          ./gradlew --no-daemon --max-workers=2 \
-            testDebugUnitTest \
-            :app-mobile:assembleDebug \
-            :app-tv:assembleDebug \
-            :app-mobile:assemblePerf \
-            :app-tv:assemblePerf \
-            -PauralisVersionName="${VERSION_NAME}" \
-            -PauralisVersionCode="${VERSION_CODE}" \
+          ./gradlew --no-daemon --max-workers=2 testDebugUnitTest \
+            -PauralisVersionName="${{ needs.metadata.outputs.version_name }}" \
+            -PauralisVersionCode="${{ needs.metadata.outputs.version_code }}" \
             --stacktrace
 
-      - name: Verify and stage Android APKs
-        shell: bash
+      - name: Build and stage APKs
+        working-directory: ${{ github.workspace }}
+        env:
+          VERSION_NAME: ${{ needs.metadata.outputs.version_name }}
+          VERSION_CODE: ${{ needs.metadata.outputs.version_code }}
         run: |
           set -euo pipefail
-          apksigner="$(find "${ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner -print | sort -V | tail -1)"
-          [[ -x "${apksigner}" ]] || { echo "::error::apksigner was not found" >&2; exit 1; }
-
-          mobile_apk="$(find app-mobile/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          tv_apk="$(find app-tv/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          mobile_perf_apk="$(find app-mobile/build/outputs/apk/perf -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          tv_perf_apk="$(find app-tv/build/outputs/apk/perf -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          for apk in "${mobile_apk}" "${tv_apk}" "${mobile_perf_apk}" "${tv_perf_apk}"; do
-            [[ -s "${apk}" ]] || { echo "::error::APK was not produced: ${apk}" >&2; exit 1; }
-            "${apksigner}" verify --verbose "${apk}"
-          done
-
-          output_dir="${GITHUB_WORKSPACE}/release-assets"
-          mkdir -p "${output_dir}"
-          cp "${mobile_perf_apk}" "${output_dir}/Auralis-${RELEASE_TAG}-Android-Mobile.apk"
-          cp "${tv_perf_apk}" "${output_dir}/Auralis-${RELEASE_TAG}-Android-TV.apk"
-          cp "${mobile_apk}" "${output_dir}/Auralis-${RELEASE_TAG}-Android-Mobile-debug.apk"
-          cp "${tv_apk}" "${output_dir}/Auralis-${RELEASE_TAG}-Android-TV-debug.apk"
+          bash Scripts/package_android_apks.sh \
+            --version "${VERSION_NAME}" \
+            --build "${VERSION_CODE}" \
+            --output-dir release-assets
 
       - name: Upload Android release artifacts
         uses: actions/upload-artifact@v4
@@ -160,9 +132,8 @@ jobs:
     name: Unsigned macOS DMG
     needs: metadata
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
-      RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
       VERSION_NAME: ${{ needs.metadata.outputs.version_name }}
       VERSION_CODE: ${{ needs.metadata.outputs.version_code }}
       XCODEGEN_VERSION: "2.46.0"
@@ -192,46 +163,16 @@ jobs:
       - name: Run Swift package tests
         run: swift test --jobs 1 --package-path Packages/AuralisCore
 
-      - name: Archive unsigned macOS app
-        shell: bash
+      - name: Build unsigned DMG
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/release-assets
         run: |
           set -euo pipefail
-          xcodebuild \
-            -project Auralis.xcodeproj \
-            -scheme AuralisMac \
-            -configuration Release \
-            -destination 'generic/platform=macOS' \
-            -archivePath "${RUNNER_TEMP}/Auralis-macOS.xcarchive" \
-            -derivedDataPath "${RUNNER_TEMP}/Auralis-macOS-DerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            MARKETING_VERSION="${VERSION_NAME}" \
-            CURRENT_PROJECT_VERSION="${VERSION_CODE}" \
-            archive
-
-      - name: Create and stage unsigned macOS DMG
-        shell: bash
-        run: |
-          set -euo pipefail
-          app_path="${RUNNER_TEMP}/Auralis-macOS.xcarchive/Products/Applications/Auralis.app"
-          [[ -d "${app_path}" ]] || { echo "::error::macOS archive did not contain Auralis.app" >&2; exit 1; }
-
-          staging_dir="${RUNNER_TEMP}/Auralis-dmg-staging"
-          mkdir -p "${staging_dir}"
-          ditto "${app_path}" "${staging_dir}/Auralis.app"
-          ln -s /Applications "${staging_dir}/Applications"
-
-          dmg_path="${RUNNER_TEMP}/Auralis-${RELEASE_TAG}-macOS-unsigned.dmg"
-          hdiutil create \
-            -volname "Auralis ${VERSION_NAME}" \
-            -srcfolder "${staging_dir}" \
-            -ov \
-            -format UDZO \
-            "${dmg_path}"
-          hdiutil imageinfo "${dmg_path}" >/dev/null
-
-          mkdir -p release-assets
-          cp "${dmg_path}" "release-assets/Auralis-${RELEASE_TAG}-macOS-unsigned.dmg"
+          bash Scripts/package_macos_dmg.sh \
+            --version "${VERSION_NAME}" \
+            --build "${VERSION_CODE}" \
+            --output-dir "${OUTPUT_DIR}"
+          rm -f "${OUTPUT_DIR}"/*.sha256
 
       - name: Upload macOS release artifact
         uses: actions/upload-artifact@v4
@@ -242,7 +183,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Publish GitHub test release
+    name: Publish GitHub release
     needs: [metadata, android, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -250,7 +191,14 @@ jobs:
       contents: write
     env:
       RELEASE_TAG: ${{ needs.metadata.outputs.tag }}
+      VERSION_NAME: ${{ needs.metadata.outputs.version_name }}
     steps:
+      - name: Checkout for changelog
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.tag }}
+          fetch-depth: 1
+
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
@@ -264,20 +212,34 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           assets=(release-assets/*)
-          (( ${#assets[@]} > 0 )) || { echo "::error::No release assets were downloaded" >&2; exit 1; }
-          (cd release-assets && sha256sum -- * > SHA256SUMS.txt)
+          (( ${#assets[@]} > 0 )) || { echo "::error::没有下载到发布产物" >&2; exit 1; }
+          rm -f release-assets/*SHA256SUMS*.txt
+          (cd release-assets && sha256sum -- * > "Auralis-${RELEASE_TAG}-SHA256SUMS.txt")
+          cat "release-assets/Auralis-${RELEASE_TAG}-SHA256SUMS.txt"
 
-      - name: Create or update GitHub Release
+      - name: Write release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes_file="${RUNNER_TEMP}/release-notes.md"
+          python3 Scripts/release_notes.py "${VERSION_NAME}" "${RELEASE_TAG}" > "${notes_file}"
+          cat "${notes_file}"
+
+      - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          notes_file="${RUNNER_TEMP}/release-notes.md"
           if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release create "${RELEASE_TAG}" \
               --verify-tag \
-              --prerelease \
-              --title "Auralis ${RELEASE_TAG#v} (test packages)" \
-              --notes "Unsigned macOS DMG and debug-signed Android APKs for early testing. iOS/iPadOS is not included until Apple signing is available."
+              --title "Auralis ${VERSION_NAME}" \
+              --notes-file "${notes_file}"
+          else
+            gh release edit "${RELEASE_TAG}" \
+              --title "Auralis ${VERSION_NAME}" \
+              --notes-file "${notes_file}"
           fi
           gh release upload "${RELEASE_TAG}" release-assets/* --clobber
