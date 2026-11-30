@@ -1,394 +1,6 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
-    "恢复震动默认设置" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reset haptic settings"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "恢复震动默认设置"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "回復震動預設設定"
-          }
-        }
-      }
-    },
-    "请暂停音乐后试听。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pause music before previewing."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请暂停音乐后试听。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請暫停音樂後試聽。"
-          }
-        }
-      }
-    },
-    "停止试听" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop preview"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止试听"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止試聽"
-          }
-        }
-      }
-    },
-    "试听两秒" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Preview for two seconds"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "试听两秒"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "試聽兩秒"
-          }
-        }
-      }
-    },
-    "以上设置用于本地生成的震动；系统 Music Haptics 的风格和力度请在系统辅助功能中调整。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "These settings apply to locally generated haptics. Adjust system Music Haptics style and intensity in Accessibility settings."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以上设置用于本地生成的震动；系统 Music Haptics 的风格和力度请在系统辅助功能中调整。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以上設定用於本機產生的震動；系統 Music Haptics 的風格和力度請在系統輔助使用中調整。"
-          }
-        }
-      }
-    },
-    "两种风格都保留音乐细节与持续纹理；节奏清晰在此基础上加强主拍。轻档只降低力度，不删减层次。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Both styles retain musical details and continuous texture. Clear rhythm adds emphasis to the pulse. Light reduces force while preserving every layer."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "两种风格都保留音乐细节与持续纹理；节奏清晰在此基础上加强主拍。轻档只降低力度，不删减层次。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "兩種風格都保留音樂細節與持續紋理；節奏清晰在此基礎上加強主拍。輕檔只降低力度，不刪減層次。"
-          }
-        }
-      }
-    },
-    "强" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Strong"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "强"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "強"
-          }
-        }
-      }
-    },
-    "轻" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Light"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "轻"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "輕"
-          }
-        }
-      }
-    },
-    "本地震动力度" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local haptic intensity"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本地震动力度"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本機震動力度"
-          }
-        }
-      }
-    },
-    "音乐沉浸" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Immersive music"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音乐沉浸"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂沉浸"
-          }
-        }
-      }
-    },
-    "节奏清晰" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clear rhythm"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "节奏清晰"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "節奏清晰"
-          }
-        }
-      }
-    },
-    "本地震动风格" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local haptic style"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本地震动风格"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本機震動風格"
-          }
-        }
-      }
-    },
-    "最近中断原因" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Last interruption reason"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近中斷原因"
-          }
-        }
-      }
-    },
-    "等待自动重试" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting to retry automatically"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "等待自動重試"
-          }
-        }
-      }
-    },
-    "等待系统后台运行时间，回到前台后自动继续" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting for background execution time; resumes automatically in the foreground"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "等待系統背景執行時間，回到前景後自動繼續"
-          }
-        }
-      }
-    },
-    "停止自动继续" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop automatic continuation"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止自動繼續"
-          }
-        }
-      }
-    },
-    "详情与进度可在设置中的标签分类查看。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "See Tag Classification in Settings for details and progress."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "詳細資訊與進度可在設定中的標籤分類查看。"
-          }
-        }
-      }
-    },
-    "正在请求模型：第 %lld 批，%lld 首；标签组 %lld/%lld，已等待 %lld 秒（单次上限 %lld 秒）。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Requesting classification: batch %lld, %lld songs; tag group %lld/%lld, waiting %lld seconds (limit per attempt: %lld seconds)."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在請求模型：第 %lld 批，%lld 首；標籤組 %lld/%lld，已等待 %lld 秒（單次上限 %lld 秒）。"
-          }
-        }
-      }
-    },
-    "%lld 秒后自动重试，下一批最多 %lld 首；可暂停任务。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Retrying automatically in %lld seconds, with up to %lld songs in the next batch; you can pause the job."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 秒後自動重試，下一批最多 %lld 首；可暫停任務。"
-          }
-        }
-      }
-    },
     "" : {
       "localizations" : {
         "en" : {
@@ -877,16 +489,16 @@
             "value" : "%@ is no longer in your local library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@，已不在本機音樂庫"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@，已不在本地音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@，已不在本機音樂庫"
           }
         }
       }
@@ -1122,16 +734,16 @@
             "value" : "%lld playlists"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 個播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 个歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個播放清單"
           }
         }
       }
@@ -1310,6 +922,22 @@
         }
       }
     },
+    "%lld 秒后自动重试，下一批最多 %lld 首；可暂停任务。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retrying automatically in %lld seconds, with up to %lld songs in the next batch; you can pause the job."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 秒後自動重試，下一批最多 %lld 首；可暫停任務。"
+          }
+        }
+      }
+    },
     "%lld 篇评论" : {
       "localizations" : {
         "en" : {
@@ -1416,16 +1044,16 @@
             "value" : "%lld songs · downloaded locally"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld 首 · 已下載到裝置的歌曲"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 首 · 已下载到设备的歌曲"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 首 · 已下載到裝置的歌曲"
           }
         }
       }
@@ -1648,16 +1276,16 @@
             "value" : "AI & Public Music Metadata"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI 與公開音樂資料"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 与公开音乐资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 與公開音樂資料"
           }
         }
       }
@@ -1695,6 +1323,7 @@
       }
     },
     "AI 推荐索引完成分类后，情绪、场景、人声、质感、风格和听感维度会显示在这里。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1702,16 +1331,16 @@
             "value" : "After the AI recommendation index is complete, songs grouped by mood, scene, style, and other dimensions will appear here."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "完成 AI 推薦索引後，這裡會顯示按情緒、情境、風格等維度整理的歌曲。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "完成 AI 推荐索引后，这里会显示按情绪、场景、风格等维度整理的歌曲。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成 AI 推薦索引後，這裡會顯示按情緒、情境、風格等維度整理的歌曲。"
           }
         }
       }
@@ -1734,6 +1363,7 @@
       }
     },
     "AirPlay 输出设备" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1805,16 +1435,16 @@
             "value" : "Auralis only stores music library metadata locally (songs, albums, artists, genres, playlists, favorites, and listening history). Artwork and lyrics load on demand; downloaded songs use audio cache space."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auralis 只在本機儲存音樂庫中繼資料（歌曲、專輯、藝人、流派、播放清單、收藏與聽歌記錄）。封面和歌詞按需載入；已下載歌曲會佔用音訊快取空間。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auralis 只在本机保存音乐库元数据（歌曲、专辑、艺人、流派、歌单、收藏与听歌记录）。封面和歌词按需加载；已下载歌曲会占用音频缓存空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auralis 只在本機儲存音樂庫中繼資料（歌曲、專輯、藝人、流派、播放清單、收藏與聽歌記錄）。封面和歌詞按需載入；已下載歌曲會佔用音訊快取空間。"
           }
         }
       }
@@ -1940,16 +1570,16 @@
             "value" : "Auralis-Recommendation-Index-%@"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auralis-AI 推薦索引-%@"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auralis-AI 推荐索引-%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auralis-AI 推薦索引-%@"
           }
         }
       }
@@ -2413,16 +2043,16 @@
             "value" : "Siri and Shortcuts only match against local music library names and identifiers; server addresses, accounts, and tokens are never exposed."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Siri 與快捷指令只使用本機音樂庫的名稱與識別碼進行比對，不會洩露伺服器位址、帳號或權杖。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Siri 与快捷指令只使用本地音乐库的名称和标识进行匹配，不会暴露服务器地址、账号或令牌。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siri 與快捷指令只使用本機音樂庫的名稱與識別碼進行比對，不會洩露伺服器位址、帳號或權杖。"
           }
         }
       }
@@ -2483,16 +2113,16 @@
             "value" : "The Tavily Key is stored only in the system Keychain. When enabled, the AI recommendation index uses it to supplement public music metadata; local information is used if it is not configured or a request fails."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tavily Key 只儲存在系統 Keychain。啟用後，AI 推薦索引會用它補充公開音樂資料；未設定或要求失敗時使用本機資訊。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tavily Key 只存储在系统 Keychain。启用后，AI 推荐索引会用它补充公开音乐资料；未配置或请求失败时使用本地信息。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tavily Key 只儲存在系統 Keychain。啟用後，AI 推薦索引會用它補充公開音樂資料；未設定或要求失敗時使用本機資訊。"
           }
         }
       }
@@ -2712,16 +2342,16 @@
             "value" : "Last Processed"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近處理"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "最近处理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近處理"
           }
         }
       }
@@ -2894,16 +2524,16 @@
             "value" : "Download to Device"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載到裝置"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载到设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載到裝置"
           }
         }
       }
@@ -2916,16 +2546,16 @@
             "value" : "Downloaded songs appear here and can be played offline."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載完成的歌曲會顯示在這裡，離線也能播放。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载完成的歌曲会显示在这里，断网也能播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載完成的歌曲會顯示在這裡，離線也能播放。"
           }
         }
       }
@@ -2986,16 +2616,16 @@
             "value" : "Download Playlist"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載播放清單"
           }
         }
       }
@@ -3295,6 +2925,45 @@
         }
       }
     },
+    "专辑封面，%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Album art, %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "專輯封面，%@"
+          }
+        }
+      }
+    },
+    "两种风格都保留音乐细节与持续纹理；节奏清晰在此基础上加强主拍。轻档只降低力度，不删减层次。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both styles retain musical details and continuous texture. Clear rhythm adds emphasis to the pulse. Light reduces force while preserving every layer."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两种风格都保留音乐细节与持续纹理；节奏清晰在此基础上加强主拍。轻档只降低力度，不删减层次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩種風格都保留音樂細節與持續紋理；節奏清晰在此基礎上加強主拍。輕檔只降低力度，不刪減層次。"
+          }
+        }
+      }
+    },
     "中" : {
       "localizations" : {
         "en" : {
@@ -3319,16 +2988,16 @@
             "value" : "Audio Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音訊快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音频缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音訊快取"
           }
         }
       }
@@ -3503,16 +3172,16 @@
             "value" : "Only local sign-in information, music library data, and caches are removed; music, playlists, and favorites on the server are not deleted."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只會刪除本機的登入資訊、音樂庫資料和快取；伺服器上的音樂、播放清單與收藏不會被刪除。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "只会删除本机的登录信息、音乐库数据和缓存；服务器上的音乐、歌单与收藏不会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只會刪除本機的登入資訊、音樂庫資料和快取；伺服器上的音樂、播放清單與收藏不會被刪除。"
           }
         }
       }
@@ -3525,16 +3194,32 @@
             "value" : "Public music metadata is queried on demand only when a feature needs it, such as song info, appreciation, or the AI Recommendation Index. Audio, lyrics, stream URLs, NAS passwords, and your full music library are never uploaded; results are cached for 14 days by default."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公开音乐资料仅在需要相关资料的功能中按需查询，例如歌曲信息、歌曲鉴赏和 AI 推荐索引。不会上传音频、歌词、流媒体地址、NAS 密码或完整音乐库；结果默认缓存 14 天。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公開音樂資料僅在需要相關資料的功能中按需查詢，例如歌曲資訊、歌曲鑑賞和 AI 推薦索引。不會上傳音訊、歌詞、串流位址、NAS 密碼或完整音樂庫；結果預設快取 14 天。"
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "仅在服务明确采用此方式时启用；意外断开的响应也可能被视为完整结果。" : {
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "公开音乐资料仅在需要相关资料的功能中按需查询，例如歌曲信息、歌曲鉴赏和 AI 推荐索引。不会上传音频、歌词、流媒体地址、NAS 密码或完整音乐库；结果默认缓存 14 天。"
+            "value" : "Enable only when the server explicitly does this; a stream that ends unexpectedly may still be treated as a complete result."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅在服務明確採用此方式時啟用；意外中斷的回應也可能被視為完整結果。"
           }
         }
       }
@@ -3611,16 +3296,16 @@
             "value" : "Select a music library or tool on the left to begin"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "從左側選擇音樂庫或工具開始"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "从左侧选择音乐库或工具开始"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從左側選擇音樂庫或工具開始"
           }
         }
       }
@@ -3669,6 +3354,45 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從佇列移除"
+          }
+        }
+      }
+    },
+    "以上设置用于本地生成的震动；系统 Music Haptics 的风格和力度请在系统辅助功能中调整。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These settings apply to locally generated haptics. Adjust system Music Haptics style and intensity in Accessibility settings."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以上设置用于本地生成的震动；系统 Music Haptics 的风格和力度请在系统辅助功能中调整。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以上設定用於本機產生的震動；系統 Music Haptics 的風格和力度請在系統輔助使用中調整。"
+          }
+        }
+      }
+    },
+    "会在当前音乐服务器上创建一个普通歌单，原集合不会被修改。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creates a regular playlist on the current music server; the original collection is left unchanged."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "會在目前的音樂伺服器上建立一般播放清單，原始集合不會被修改。"
           }
         }
       }
@@ -3849,6 +3573,22 @@
         }
       }
     },
+    "保存为歌单" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save as Playlist"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存為播放清單"
+          }
+        }
+      }
+    },
     "保存后将覆盖已存储的 Key" : {
       "localizations" : {
         "en" : {
@@ -3889,16 +3629,16 @@
             "value" : "Changing the address will not create a duplicate entry or delete your synced local music library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "修改位址不會新建重複項目，也不會刪除已同步的本機音樂庫。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "修改地址不会新建重复条目，也不会删除已同步的本地音乐库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改位址不會新建重複項目，也不會刪除已同步的本機音樂庫。"
           }
         }
       }
@@ -3935,6 +3675,45 @@
         }
       }
     },
+    "停止自动继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop automatic continuation"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止自動繼續"
+          }
+        }
+      }
+    },
+    "停止试听" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop preview"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止试听"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止試聽"
+          }
+        }
+      }
+    },
     "允许 AI 使用歌曲元数据进行公开网络检索" : {
       "localizations" : {
         "en" : {
@@ -3943,16 +3722,16 @@
             "value" : "Allow AI to use song information for public web lookups"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允許 AI 使用歌曲資訊進行公開網路查詢"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "允许 AI 使用歌曲信息进行公开网络查询"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許 AI 使用歌曲資訊進行公開網路查詢"
           }
         }
       }
@@ -3997,16 +3776,16 @@
             "value" : "Allow Sending Listening History Summary"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允許傳送聽歌歷史摘要"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "允许发送听歌历史摘要"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許傳送聽歌歷史摘要"
           }
         }
       }
@@ -4043,6 +3822,22 @@
         }
       }
     },
+    "允许发送歌曲元数据进行分类" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow sending song metadata for classification"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許傳送歌曲中繼資料進行分類"
+          }
+        }
+      }
+    },
     "允许发送歌词" : {
       "localizations" : {
         "en" : {
@@ -4067,16 +3862,16 @@
             "value" : "Allow Some Repeats"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "可以少量重複"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "可以少量重复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可以少量重複"
           }
         }
       }
@@ -4093,6 +3888,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許並記住"
+          }
+        }
+      }
+    },
+    "允许接口以连接结束表示完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow the stream to signal completion by closing the connection"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許介面以連線結束表示完成"
           }
         }
       }
@@ -4233,16 +4044,16 @@
             "value" : "Public Music Metadata"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開音樂資料"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公开音乐资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開音樂資料"
           }
         }
       }
@@ -4255,16 +4066,16 @@
             "value" : "Public music metadata is disabled."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開音樂資料已關閉。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公开音乐资料已关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開音樂資料已關閉。"
           }
         }
       }
@@ -4277,16 +4088,16 @@
             "value" : "Public music metadata is temporarily unavailable. Please check your network connection."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開音樂資料暫時不可用，請檢查網路連線。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公开音乐资料暂时不可用，请检查网络连接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開音樂資料暫時不可用，請檢查網路連線。"
           }
         }
       }
@@ -4299,16 +4110,16 @@
             "value" : "Public music metadata is temporarily unavailable."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開音樂資料暫時不可用。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公开音乐资料暂时不可用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開音樂資料暫時不可用。"
           }
         }
       }
@@ -4321,16 +4132,16 @@
             "value" : "Public music metadata cache cleared; verified music identities were retained."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開音樂資料快取已清除（已驗證的音樂身分仍保留）。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公开音乐资料缓存已清除（已核验的音乐身份仍保留）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開音樂資料快取已清除（已驗證的音樂身分仍保留）。"
           }
         }
       }
@@ -4343,16 +4154,16 @@
             "value" : "Public music metadata request rate limit reached. Please try again later."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開音樂資料請求過於頻繁，請稍後再試。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公开音乐资料请求过于频繁，请稍后再试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開音樂資料請求過於頻繁，請稍後再試。"
           }
         }
       }
@@ -4381,16 +4192,16 @@
             "value" : "Use HTTPS for public server addresses."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公網位址請使用 HTTPS。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公网地址请使用 HTTPS。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公網位址請使用 HTTPS。"
           }
         }
       }
@@ -4403,16 +4214,16 @@
             "value" : "About Auralis"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "關於 Auralis"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "关于 Auralis"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關於 Auralis"
           }
         }
       }
@@ -4445,6 +4256,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉下載錯誤"
+          }
+        }
+      }
+    },
+    "关闭播放页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Now Playing"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉播放頁面"
           }
         }
       }
@@ -4489,16 +4316,16 @@
             "value" : "Both LAN and public addresses are tested. A reachable LAN address is preferred within 30 seconds; the public address is used only after LAN is confirmed unreachable."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "會同時測試區域網路和公網位址。30 秒內可達的區域網路位址優先；只有區域網路確認無法連線時才切換到公網位址。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "会同时测试局域网和公网地址。30 秒内可达的局域网地址优先；只有局域网确认不可达时才切换到公网地址。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "會同時測試區域網路和公網位址。30 秒內可達的區域網路位址優先；只有區域網路確認無法連線時才切換到公網位址。"
           }
         }
       }
@@ -4511,16 +4338,16 @@
             "value" : "LAN Server Address"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "區域網路伺服器位址"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "局域网服务器地址"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域網路伺服器位址"
           }
         }
       }
@@ -4589,6 +4416,22 @@
         }
       }
     },
+    "最近中断原因" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last interruption reason"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近中斷原因"
+          }
+        }
+      }
+    },
     "最近修改" : {
       "localizations" : {
         "en" : {
@@ -4617,6 +4460,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最近停止原因：%@ · 音訊工作階段：%@ · 佇列：%@"
+          }
+        }
+      }
+    },
+    "最近扫描" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last Scanned"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近掃描"
           }
         }
       }
@@ -4837,16 +4696,16 @@
             "value" : "Your account and password are stored only in the system Keychain."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帳號與密碼只儲存在系統 Keychain。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "账号与密码仅保存在系统 Keychain。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帳號與密碼只儲存在系統 Keychain。"
           }
         }
       }
@@ -4971,16 +4830,16 @@
             "value" : "Switching only affects this device’s music library and playback session; server data is not changed."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切換只影響本機音樂庫和播放會話，不會改動伺服器上的資料。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "切换只影响本机音乐库和播放会话，不会改动服务器上的数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切換只影響本機音樂庫和播放會話，不會改動伺服器上的資料。"
           }
         }
       }
@@ -5009,16 +4868,16 @@
             "value" : "Switch Music Server?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切換音樂伺服器？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "切换音乐服务器？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切換音樂伺服器？"
           }
         }
       }
@@ -5207,16 +5066,16 @@
             "value" : "Delete All Offline Songs"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除全部離線歌曲"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除全部离线歌曲"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除全部離線歌曲"
           }
         }
       }
@@ -5229,16 +5088,16 @@
             "value" : "Delete All Offline Songs?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除全部離線歌曲？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除全部离线歌曲？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除全部離線歌曲？"
           }
         }
       }
@@ -5267,16 +5126,16 @@
             "value" : "Delete the %lld Selected Offline Songs?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除所選的 %lld 首離線歌曲？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除所选的 %lld 首离线歌曲？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除所選的 %lld 首離線歌曲？"
           }
         }
       }
@@ -5369,16 +5228,16 @@
             "value" : "Delete Playlist"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除播放清單"
           }
         }
       }
@@ -5391,16 +5250,16 @@
             "value" : "Delete Playlist?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除播放清單？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除歌单？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除播放清單？"
           }
         }
       }
@@ -5413,16 +5272,16 @@
             "value" : "Delete playlist “%@”?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除播放清單「%@」？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除歌单「%@」？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除播放清單「%@」？"
           }
         }
       }
@@ -5467,16 +5326,16 @@
             "value" : "Delete the %lld selected playlists?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刪除選中的 %lld 個播放清單？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除选中的 %lld 个歌单？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除選中的 %lld 個播放清單？"
           }
         }
       }
@@ -5602,16 +5461,16 @@
             "value" : "Recommendation Preferences"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "推薦偏好"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "推荐偏好"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推薦偏好"
           }
         }
       }
@@ -6094,16 +5953,16 @@
             "value" : "Only the playlist itself is deleted; the songs in it are not removed."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只會刪除播放清單本身，不會刪除其中的歌曲。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "只会删除歌单本身，不会删除其中的歌曲。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只會刪除播放清單本身，不會刪除其中的歌曲。"
           }
         }
       }
@@ -6116,16 +5975,16 @@
             "value" : "Only offline files on this Mac are deleted; songs on the music server are not affected."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只會刪除這臺 Mac 上的離線檔案，不會影響伺服器上的歌曲。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "只删除这台 Mac 上的离线文件，不会影响服务器上的歌曲。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只會刪除這臺 Mac 上的離線檔案，不會影響伺服器上的歌曲。"
           }
         }
       }
@@ -6138,16 +5997,32 @@
             "value" : "Only offline files on this device are deleted; songs on the music server are not affected."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只删除这台设备上的离线文件，不会影响服务器上的歌曲。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "只會刪除這臺裝置上的離線檔案，不會影響伺服器上的歌曲。"
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "只向已配置模型发送歌名、艺术家、专辑等歌曲元数据，不发送播放历史、收藏、评分、文件路径或凭据。" : {
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只删除这台设备上的离线文件，不会影响服务器上的歌曲。"
+            "value" : "Only song metadata such as title, artist, and album is sent to the configured model. Play history, favorites, ratings, file paths, and credentials are never sent."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只向已設定的模型傳送歌名、藝術家、專輯等歌曲中繼資料，不傳送聽歌記錄、收藏、評分、檔案路徑或憑證。"
           }
         }
       }
@@ -6180,6 +6055,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "唯讀操作"
+          }
+        }
+      }
+    },
+    "只读歌单" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-Only Playlist"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "唯讀播放清單"
           }
         }
       }
@@ -6228,6 +6119,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可編輯"
+          }
+        }
+      }
+    },
+    "可选择歌曲文件或已经整理好的单曲文件夹。Auralis 会识别音频标签、同目录封面、LRC/TXT 歌词与 metadata.json，并复制整理为“我的 iPhone/iPad → Auralis → LocalMusic”中的一歌一文件夹标准结构。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose song files or folders you have already organized by track. Auralis reads audio tags, cover art in the same folder, LRC/TXT lyrics, and metadata.json, then copies everything into the one-folder-per-song layout under “My iPhone/iPad → Auralis → LocalMusic”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可選擇歌曲檔案或已經整理好的單曲資料夾。Auralis 會識別音訊標籤、同資料夾封面、LRC/TXT 歌詞與 metadata.json，並複製整理為「我的 iPhone/iPad → Auralis → LocalMusic」中的一歌一資料夾標準結構。"
           }
         }
       }
@@ -6382,6 +6289,22 @@
         }
       }
     },
+    "后台分类、进度与暂停继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background classification, progress, pause and resume"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景分類、進度與暫停繼續"
+          }
+        }
+      }
+    },
     "后台播放" : {
       "localizations" : {
         "en" : {
@@ -6422,16 +6345,16 @@
             "value" : "Enable AI Assistant"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "啟用 AI 助理"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "启用 AI 助手"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用 AI 助理"
           }
         }
       }
@@ -6444,16 +6367,16 @@
             "value" : "Enable Tavily Search"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "啟用 Tavily 搜尋"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "启用 Tavily 搜索"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用 Tavily 搜尋"
           }
         }
       }
@@ -6466,16 +6389,16 @@
             "value" : "Enable Public Music Metadata"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "啟用公開音樂資料"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "启用公开音乐资料"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用公開音樂資料"
           }
         }
       }
@@ -6528,6 +6451,22 @@
         }
       }
     },
+    "固定思考预算" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fixed thinking budget"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定思考預算"
+          }
+        }
+      }
+    },
     "在专辑中查找" : {
       "localizations" : {
         "en" : {
@@ -6544,22 +6483,6 @@
         }
       }
     },
-    "在歌单中查找" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Find in Playlists"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在播放清單中尋找"
-          }
-        }
-      }
-    },
     "在播放页或歌曲菜单中点心形收藏后，会出现在这里。" : {
       "localizations" : {
         "en" : {
@@ -6568,16 +6491,16 @@
             "value" : "Favorite a song from the player or its menu and it will appear here."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在播放頁或歌曲選單中點按愛心收藏歌曲，內容會顯示在這裡。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "在播放页或歌曲菜单中点按爱心收藏歌曲，它们会显示在这里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在播放頁或歌曲選單中點按愛心收藏歌曲，內容會顯示在這裡。"
           }
         }
       }
@@ -6590,16 +6513,16 @@
             "value" : "Created or synced playlists available for adding songs appear here."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "建立或同步播放清單後，這裡會列出可新增歌曲的播放清單。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "创建或同步歌单后，这里会列出可添加歌曲的歌单。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建立或同步播放清單後，這裡會列出可新增歌曲的播放清單。"
           }
         }
       }
@@ -6612,16 +6535,32 @@
             "value" : "Created or synced playlists appear here."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建或同步歌单后，它们会显示在这里。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "建立或同步播放清單後，它們會顯示在這裡。"
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "在歌单中查找" : {
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "创建或同步歌单后，它们会显示在这里。"
+            "value" : "Find in Playlists"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在播放清單中尋找"
           }
         }
       }
@@ -6650,16 +6589,16 @@
             "value" : "Choose “Download to Device” from a song, album, or playlist menu to play offline."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在歌曲、專輯或播放清單選單中選擇「下載到裝置」，即可離線播放。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "在歌曲、专辑或歌单菜单中选择“下载到设备”，即可离线播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在歌曲、專輯或播放清單選單中選擇「下載到裝置」，即可離線播放。"
           }
         }
       }
@@ -6704,16 +6643,16 @@
             "value" : "Search Music Server Online"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在線搜尋音樂伺服器"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "在线搜索音乐服务器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在線搜尋音樂伺服器"
           }
         }
       }
@@ -6735,6 +6674,7 @@
       }
     },
     "在设置 → AI 与公开数据中完成推荐索引后，这里会按歌曲数量展示分类。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6742,16 +6682,32 @@
             "value" : "After completing the AI Recommendation Index in Settings → AI & Public Music Metadata, categories will appear here with song counts."
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在设置 → AI 与公开音乐资料中完成 AI 推荐索引后，这里会按歌曲数量展示分类。"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "在設定 → AI 與公開音樂資料中完成 AI 推薦索引後，這裡會按歌曲數量顯示分類。"
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "在设置的标签分类中启动后台任务，完成后可在这里浏览情绪、场景、风格等标签。" : {
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在设置 → AI 与公开音乐资料中完成 AI 推荐索引后，这里会按歌曲数量展示分类。"
+            "value" : "Start a background task in Settings › Tag Classification. When it finishes, browse mood, scene, style, and other tags here."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在設定的標籤分類中啟動背景任務，完成後可在這裡瀏覽情緒、場景、風格等標籤。"
           }
         }
       }
@@ -6812,16 +6768,16 @@
             "value" : "Enter a LAN address and optional public address and Auralis will test both. A reachable LAN address is preferred within 30 seconds; the public address is used only after LAN is confirmed unreachable. Public addresses must include http:// or https://; HTTPS is safer, while HTTP sends the call token in plain text. The AI assistant searches through the plugin and downloads to the NAS music directory (download only; no scraping or organizing)."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "填寫區域網路位址和選填的公網位址後，Auralis 會同時測試兩端；區域網路 30 秒內可達時優先使用，確認無法連線後才切換到公網。公網位址必須包含完整的 http:// 或 https://；HTTPS 更安全，HTTP 會以明文傳送呼叫權杖。AI 助理會透過外掛搜尋並下載到 NAS 音樂目錄（僅下載，不刮削或整理）。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "填写局域网地址和可选的公网地址后，Auralis 会同时测试两端；局域网 30 秒内可达时优先使用，确认不可达后才切换到公网。公网地址必须包含完整的 http:// 或 https://；HTTPS 更安全，HTTP 会明文传输调用 Token。AI 助手会通过插件搜索并下载到 NAS 音乐目录（仅下载，不刮削或整理）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填寫區域網路位址和選填的公網位址後，Auralis 會同時測試兩端；區域網路 30 秒內可達時優先使用，確認無法連線後才切換到公網。公網位址必須包含完整的 http:// 或 https://；HTTPS 更安全，HTTP 會以明文傳送呼叫權杖。AI 助理會透過外掛搜尋並下載到 NAS 音樂目錄（僅下載，不刮削或整理）。"
           }
         }
       }
@@ -6898,16 +6854,16 @@
             "value" : "Backup includes: App settings, music servers (with login credentials), model endpoints, and music download plugins (including tokens). It does not include your local database, songs, albums, playlists, favorites, playback history, cache, or downloaded files. The backup file is encrypted with a password — keep the password safe."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "備份內容：App 設定、音樂伺服器（含登入憑證）、AI 模型介面、音樂下載外掛（含 Token）。不包含本機音樂庫、歌曲、專輯、播放清單、收藏、播放記錄、快取或下載檔案。備份檔案使用密碼加密，請妥善保管密碼。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "备份内容：App 设置、音乐服务器（含登录凭据）、AI 模型接口、音乐下载插件（含 Token）。不包含本地数据库、歌曲、专辑、歌单、收藏、播放记录、缓存或下载文件。备份文件使用密码加密，请妥善保管密码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "備份內容：App 設定、音樂伺服器（含登入憑證）、AI 模型介面、音樂下載外掛（含 Token）。不包含本機音樂庫、歌曲、專輯、播放清單、收藏、播放記錄、快取或下載檔案。備份檔案使用密碼加密，請妥善保管密碼。"
           }
         }
       }
@@ -7064,16 +7020,16 @@
             "value" : "Duplicate Playlist"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "複製播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製播放清單"
           }
         }
       }
@@ -7150,16 +7106,16 @@
             "value" : "Public Server Address (Optional)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公網伺服器位址（選填）"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公网服务器地址（可选）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公網伺服器位址（選填）"
           }
         }
       }
@@ -7220,13 +7176,13 @@
             "value" : "AI Model"
           }
         },
-        "zh-Hant" : {
+        "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 模型"
           }
         },
-        "zh-Hans" : {
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 模型"
@@ -7242,16 +7198,16 @@
             "value" : "AI Model, AI Recommendation Index & Privacy Controls"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI 模型、AI 推薦索引與隱私控制"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 模型、AI 推荐索引与隐私控制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 模型、AI 推薦索引與隱私控制"
           }
         }
       }
@@ -7328,13 +7284,13 @@
             "value" : "Rebuild"
           }
         },
-        "zh-Hant" : {
+        "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新建立"
           }
         },
-        "zh-Hans" : {
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新建立"
@@ -7350,16 +7306,16 @@
             "value" : "Rebuild the Local Music Library?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新建立本機音樂庫？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新建立本地音乐库？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新建立本機音樂庫？"
           }
         }
       }
@@ -7444,6 +7400,22 @@
         }
       }
     },
+    "导入歌曲" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import Songs"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入歌曲"
+          }
+        }
+      }
+    },
     "导入索引…" : {
       "localizations" : {
         "en" : {
@@ -7452,16 +7424,16 @@
             "value" : "Import AI Recommendation Index…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "匯入 AI 推薦索引…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "导入 AI 推荐索引…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入 AI 推薦索引…"
           }
         }
       }
@@ -7522,16 +7494,16 @@
             "value" : "Export AI Recommendation Index…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "匯出 AI 推薦索引…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "导出 AI 推荐索引…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出 AI 推薦索引…"
           }
         }
       }
@@ -7593,16 +7565,16 @@
             "value" : "This deletes all AI categories and tags for the current server. Your music library, downloads, listening history, and indexes for other servers are unaffected; you can rebuild it later."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這會刪除目前伺服器的所有 AI 分類與標籤。不會影響音樂庫、下載、聽歌歷史或其他伺服器的索引；之後可以重新建立。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将删除当前服务器的所有 AI 分类与标签。不会影响音乐库、下载、听歌历史或其他服务器的索引；之后可以重新建立。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這會刪除目前伺服器的所有 AI 分類與標籤。不會影響音樂庫、下載、聽歌歷史或其他伺服器的索引；之後可以重新建立。"
           }
         }
       }
@@ -7616,16 +7588,16 @@
             "value" : "This deletes all AI Recommendation Index categories and AI tags for the current server. Your music library, downloads, playback history, and indexes of other servers are unaffected; you can restart indexing later."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將刪除目前伺服器的所有 AI 推薦索引分類與 AI 標籤。音樂庫、下載、播放記錄和其他伺服器的索引不會受影響；之後可重新開始索引。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将删除当前服务器的所有 AI 推荐索引分类与 AI 标签。音乐库、下载、播放记录和其他服务器的索引不会受影响；之后可重新开始索引。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將刪除目前伺服器的所有 AI 推薦索引分類與 AI 標籤。音樂庫、下載、播放記錄和其他伺服器的索引不會受影響；之後可重新開始索引。"
           }
         }
       }
@@ -7638,16 +7610,16 @@
             "value" : "Local login credentials, offline library data, and caches will be removed; music, playlists, and favorites on the server are not deleted."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將刪除本機儲存的登入憑證、離線目錄與快取；伺服器上的音樂、播放清單與收藏不會被刪除。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将删除本机保存的登录凭据、离线目录与缓存；服务器上的音乐、歌单与收藏不会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將刪除本機儲存的登入憑證、離線目錄與快取；伺服器上的音樂、播放清單與收藏不會被刪除。"
           }
         }
       }
@@ -7660,16 +7632,16 @@
             "value" : "Audio cache files on this device will be deleted; songs downloaded for offline use will not be removed."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這會刪除本機的音訊快取檔案；主動下載的離線歌曲不會被刪除。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将删除本机的音频缓存文件；主动下载的离线歌曲不会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這會刪除本機的音訊快取檔案；主動下載的離線歌曲不會被刪除。"
           }
         }
       }
@@ -7682,16 +7654,16 @@
             "value" : "All cached artwork on this device will be deleted; artwork will load from the server only when needed afterward."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這會刪除本機快取的所有封面圖片；之後封面只會在需要時從伺服器載入。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将删除本机缓存的所有封面图片；之后封面会在需要时从服务器加载。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這會刪除本機快取的所有封面圖片；之後封面只會在需要時從伺服器載入。"
           }
         }
       }
@@ -7704,16 +7676,16 @@
             "value" : "This restores: App settings, music servers, model configuration, and music download config. It will not overwrite or delete your local database, songs, playlists, favorites, playback history, cache, or downloaded files."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將還原：App 設定、音樂伺服器、AI 模型與音樂下載設定。不會覆蓋或刪除本機音樂庫、歌曲、播放清單、收藏、播放記錄、快取或下載檔案。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将恢复：App 设置、音乐服务器、AI 模型与音乐下载配置。不会覆盖或删除本地数据库、歌曲、歌单、收藏、播放记录、缓存或下载文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將還原：App 設定、音樂伺服器、AI 模型與音樂下載設定。不會覆蓋或刪除本機音樂庫、歌曲、播放清單、收藏、播放記錄、快取或下載檔案。"
           }
         }
       }
@@ -7726,16 +7698,16 @@
             "value" : "This restores: server info, model configuration, and other settings. It will not overwrite or delete songs, playlists, favorites, or playback history."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將還原：伺服器資訊、AI 模型設定與其他設定。不會覆蓋或刪除歌曲、播放清單、收藏與播放記錄。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将恢复：服务器信息、AI 模型配置与其他设置。不会覆盖或删除歌曲、歌单、收藏与播放记录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將還原：伺服器資訊、AI 模型設定與其他設定。不會覆蓋或刪除歌曲、播放清單、收藏與播放記錄。"
           }
         }
       }
@@ -7748,16 +7720,16 @@
             "value" : "This clears the local music library and fetches everything from the server again. It may take some time; server data is unchanged."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這會清空本機音樂庫並從伺服器重新擷取全部內容，可能需要一段時間；伺服器上的資料不會變更。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "将清空本机音乐库并从服务器重新拉取全部内容，可能需要较长时间；服务器上的数据不会改变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這會清空本機音樂庫並從伺服器重新擷取全部內容，可能需要一段時間；伺服器上的資料不會變更。"
           }
         }
       }
@@ -7790,6 +7762,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚未新增伺服器"
+          }
+        }
+      }
+    },
+    "尚未添加本地音乐来源。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No local music source added yet."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未加入本機音樂來源。"
           }
         }
       }
@@ -7834,16 +7822,16 @@
             "value" : "Avoid Repeats When Possible"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "盡量避免重複"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "尽量避免重复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "盡量避免重複"
           }
         }
       }
@@ -8136,6 +8124,22 @@
         }
       }
     },
+    "已处理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Processed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已處理"
+          }
+        }
+      }
+    },
     "已完成" : {
       "localizations" : {
         "en" : {
@@ -8152,6 +8156,54 @@
         }
       }
     },
+    "已打开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opened"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟"
+          }
+        }
+      }
+    },
+    "已扫描歌曲" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Songs scanned"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已掃描歌曲"
+          }
+        }
+      }
+    },
+    "已持久授权" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Persistent access granted"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取得持續存取權"
+          }
+        }
+      }
+    },
     "已撤销" : {
       "localizations" : {
         "en" : {
@@ -8164,6 +8216,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已撤銷"
+          }
+        }
+      }
+    },
+    "已收到模型结果，正在校验标签…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model result received, validating tags…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已收到模型結果，正在驗證標籤…"
           }
         }
       }
@@ -8416,16 +8484,16 @@
             "value" : "Frequent Playlists"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "常用播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "常用歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常用播放清單"
           }
         }
       }
@@ -8534,21 +8602,22 @@
             "value" : "When enabled, song titles, artists, albums, and other metadata may be sent to configured AI providers, Apple iTunes, or Tavily. Listening history, favorites, ratings, local paths, stream URLs, and credentials are not sent."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開啟後，歌曲標題、藝人和專輯等資訊可能傳送給已設定的 AI Provider、Apple iTunes 或 Tavily；不會傳送聽歌歷史、收藏、評分、本機路徑、串流位址或憑證。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "开启后，歌曲标题、艺人和专辑等信息可能发送给已配置的 AI Provider、Apple iTunes 或 Tavily；不会发送听歌历史、收藏、评分、本地路径、流媒体地址或凭据。"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟後，歌曲標題、藝人和專輯等資訊可能傳送給已設定的 AI Provider、Apple iTunes 或 Tavily；不會傳送聽歌歷史、收藏、評分、本機路徑、串流位址或憑證。"
+          }
         }
       }
     },
     "开始/继续全量索引" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -8556,16 +8625,32 @@
             "value" : "Start/Continue Indexing"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始/继续建立索引"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "開始／繼續建立索引"
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "开始/继续分类" : {
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开始/继续建立索引"
+            "value" : "Start/Resume Classification"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始／繼續分類"
           }
         }
       }
@@ -8587,6 +8672,7 @@
       }
     },
     "开始全量索引" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -8594,16 +8680,39 @@
             "value" : "Start Indexing"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始建立索引"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "開始建立索引"
           }
+        }
+      }
+    },
+    "强" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strong"
+          }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开始建立索引"
+            "value" : "强"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強"
           }
         }
       }
@@ -8712,16 +8821,16 @@
             "value" : "The current server’s AI recommendation index is empty. You can rebuild it."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前伺服器的 AI 推薦索引已清空，可以重新建立。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前服务器的 AI 推荐索引已清空，可以重新建立。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前伺服器的 AI 推薦索引已清空，可以重新建立。"
           }
         }
       }
@@ -8815,16 +8924,16 @@
             "value" : "Current Music Library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前音樂庫"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前音樂庫"
           }
         }
       }
@@ -8837,16 +8946,16 @@
             "value" : "The current music library has no albums yet. Try syncing the music library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前音樂庫尚無專輯，可能需要同步音樂庫。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前音乐库还没有专辑，可能需要同步音乐库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前音樂庫尚無專輯，可能需要同步音樂庫。"
           }
         }
       }
@@ -8859,16 +8968,16 @@
             "value" : "The current music library has no artists yet. Try syncing the music library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前音樂庫尚無藝人，可能需要同步音樂庫。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前音乐库还没有艺人，可能需要同步音乐库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前音樂庫尚無藝人，可能需要同步音樂庫。"
           }
         }
       }
@@ -8945,13 +9054,13 @@
             "value" : "Not Played Recently"
           }
         },
-        "zh-Hant" : {
+        "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "久未播放"
           }
         },
-        "zh-Hans" : {
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "久未播放"
@@ -9056,6 +9165,22 @@
         }
       }
     },
+    "思考方式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thinking mode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "思考方式"
+          }
+        }
+      }
+    },
     "思考模式" : {
       "localizations" : {
         "en" : {
@@ -9148,6 +9273,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "還原時需要同一密碼。密碼不會被儲存。"
+          }
+        }
+      }
+    },
+    "恢复震动默认设置" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset haptic settings"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复震动默认设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回復震動預設設定"
           }
         }
       }
@@ -9334,22 +9482,6 @@
         }
       }
     },
-    "打开歌单" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Playlist"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打開播放清單"
-          }
-        }
-      }
-    },
     "打开服务器设置" : {
       "localizations" : {
         "en" : {
@@ -9378,6 +9510,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打開本機網路設定"
+          }
+        }
+      }
+    },
+    "打开歌单" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Playlist"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開播放清單"
           }
         }
       }
@@ -9518,16 +9666,16 @@
             "value" : "Sorted by Play Count"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按播放次數排序"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "按播放次数排序"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按播放次數排序"
           }
         }
       }
@@ -9716,16 +9864,16 @@
             "value" : "Listening Context"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "聽歌情境"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "听歌场景"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聽歌情境"
           }
         }
       }
@@ -9738,16 +9886,16 @@
             "value" : "AI Recommendation Index"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI 推薦索引"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI 推荐索引"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 推薦索引"
           }
         }
       }
@@ -9824,16 +9972,16 @@
             "value" : "Search Music Library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜尋音樂庫"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜尋音樂庫"
           }
         }
       }
@@ -10199,6 +10347,7 @@
       }
     },
     "播放页面" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10335,16 +10484,16 @@
             "value" : "When a system Music Haptics track is available, use it first; other songs are analyzed in the background on first play and reused thereafter."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有系統 Music Haptics 軌道時優先使用；其他歌曲首次播放時會在背景分析，之後直接重複使用。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "有系统 Music Haptics 轨道时优先使用；其他歌曲首次播放时会在后台分析，之后直接复用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有系統 Music Haptics 軌道時優先使用；其他歌曲首次播放時會在背景分析，之後直接重複使用。"
           }
         }
       }
@@ -10485,16 +10634,16 @@
             "value" : "Shuffle Favorites"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "隨機播放收藏"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "随机听收藏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隨機播放收藏"
           }
         }
       }
@@ -10507,16 +10656,16 @@
             "value" : "Saved Haptic Data"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已儲存的觸感資料"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "已保存的触感数据"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已儲存的觸感資料"
           }
         }
       }
@@ -10577,16 +10726,16 @@
             "value" : "Data, Cache & Backups"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "資料、快取與備份"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "数据、缓存与备份"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資料、快取與備份"
           }
         }
       }
@@ -10623,6 +10772,22 @@
         }
       }
     },
+    "文件 App 可见目录 · 一歌一文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder visible in the Files app · one folder per song"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案 App 中可見的資料夾 · 一歌一資料夾"
+          }
+        }
+      }
+    },
     "新密码（留空则不修改）" : {
       "localizations" : {
         "en" : {
@@ -10631,16 +10796,16 @@
             "value" : "New Password (Leave Blank to Keep Current)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新密碼（留白表示不修改）"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "新密码（留空表示不修改）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新密碼（留白表示不修改）"
           }
         }
       }
@@ -10701,16 +10866,16 @@
             "value" : "No Preference"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不設偏好"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "不设偏好"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不設偏好"
           }
         }
       }
@@ -10803,16 +10968,16 @@
             "value" : "Cannot Delete Playlist"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法刪除播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法删除歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法刪除播放清單"
           }
         }
       }
@@ -10841,16 +11006,16 @@
             "value" : "Unable to locate the server for this playlist."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法定位播放清單所屬伺服器。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法定位歌单所属服务器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法定位播放清單所屬伺服器。"
           }
         }
       }
@@ -10991,16 +11156,16 @@
             "value" : "Show or hide music library items and drag to reorder"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示或隱藏音樂庫項目，並拖動調整順序"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示或隐藏音乐库项目，并拖动调整顺序"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示或隱藏音樂庫項目，並拖動調整順序"
           }
         }
       }
@@ -11013,16 +11178,16 @@
             "value" : "Temporary Haptic Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "臨時觸感快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "临时触感缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "臨時觸感快取"
           }
         }
       }
@@ -11039,6 +11204,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暫停"
+          }
+        }
+      }
+    },
+    "暂停分类" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause Classification"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫停分類"
           }
         }
       }
@@ -11179,16 +11360,16 @@
             "value" : "No Playlists"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暫無播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂无歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫無播放清單"
           }
         }
       }
@@ -11505,16 +11686,16 @@
             "value" : "The playlist on the server will also be deleted. This cannot be undone."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "伺服器上的播放清單也會被刪除，此操作不可撤銷。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器上的歌单也会被删除，此操作不可撤销。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器上的播放清單也會被刪除，此操作不可撤銷。"
           }
         }
       }
@@ -11527,16 +11708,16 @@
             "value" : "This playlist has no songs on the server yet."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "該播放清單在伺服器上尚未新增歌曲。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器上这个歌单里还没有添加歌曲。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該播放清單在伺服器上尚未新增歌曲。"
           }
         }
       }
@@ -11581,16 +11762,16 @@
             "value" : "Server Connection"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "伺服器連線"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器连接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器連線"
           }
         }
       }
@@ -11603,16 +11784,16 @@
             "value" : "Server Reachable"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "伺服器可以存取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器可以访问"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器可以存取"
           }
         }
       }
@@ -11657,16 +11838,16 @@
             "value" : "Server name and library statistics (basic runtime information)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "伺服器名稱與音樂庫統計（執行基本資訊）"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器名称与音乐库统计（运行基础信息）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器名稱與音樂庫統計（執行基本資訊）"
           }
         }
       }
@@ -11743,16 +11924,16 @@
             "value" : "Server Not Responding"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "伺服器沒有回應"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器没有响应"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器沒有回應"
           }
         }
       }
@@ -11765,16 +11946,16 @@
             "value" : "Server did not confirm deletion. Please check network and playlist permissions and try again."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "伺服器未確認刪除。請檢查網路與播放清單權限後重試。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器未确认删除。请检查网络与歌单权限后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器未確認刪除。請檢查網路與播放清單權限後重試。"
           }
         }
       }
@@ -11819,16 +12000,16 @@
             "value" : "Genres read from embedded music-file tags appear here after you connect and sync."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這裡會顯示伺服器從音樂檔案標籤讀取的流派；連線並同步後即可按流派瀏覽。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这里显示服务器从音乐文件标签读取的流派；连接并同步后即可按流派浏览。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這裡會顯示伺服器從音樂檔案標籤讀取的流派；連線並同步後即可按流派瀏覽。"
           }
         }
       }
@@ -11877,6 +12058,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未在播放"
+          }
+        }
+      }
+    },
+    "未打开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not opened"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未開啟"
           }
         }
       }
@@ -11977,6 +12174,22 @@
         }
       }
     },
+    "未知艺术家" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown Artist"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知的藝術家"
+          }
+        }
+      }
+    },
     "未知资源" : {
       "localizations" : {
         "en" : {
@@ -12005,6 +12218,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未知錯誤"
+          }
+        }
+      }
+    },
+    "未获得标签" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No tags"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未取得標籤"
           }
         }
       }
@@ -12161,16 +12390,16 @@
             "value" : "No songs, albums, artists, or playlists matched in the local music library. Try searching the music server online."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本機音樂庫中沒有同時符合歌曲、專輯、藝人或播放清單的內容。可以嘗試在線搜尋音樂伺服器。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "本地音乐库中没有同时匹配歌曲、专辑、艺人或歌单的内容。可以尝试在线搜索音乐服务器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機音樂庫中沒有同時符合歌曲、專輯、藝人或播放清單的內容。可以嘗試在線搜尋音樂伺服器。"
           }
         }
       }
@@ -12183,16 +12412,16 @@
             "value" : "No Matches"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "找不到符合的結果"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有找到匹配结果"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到符合的結果"
           }
         }
       }
@@ -12221,16 +12450,16 @@
             "value" : "Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快取"
           }
         }
       }
@@ -12243,16 +12472,16 @@
             "value" : "Cache, Diagnostics & Settings Backups"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快取、診斷與設定備份"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "缓存、诊断与设置备份"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快取、診斷與設定備份"
           }
         }
       }
@@ -12273,7 +12502,69 @@
         }
       }
     },
-    "本地音乐目录" : {
+    "本地震动力度" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local haptic intensity"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地震动力度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機震動力度"
+          }
+        }
+      }
+    },
+    "本地震动风格" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local haptic style"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地震动风格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機震動風格"
+          }
+        }
+      }
+    },
+    "本地音乐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local Music"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機音樂"
+          }
+        }
+      }
+    },
+    "本地音乐库" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12286,11 +12577,27 @@
             "state" : "translated",
             "value" : "本機音樂庫"
           }
+        }
+      }
+    },
+    "本地音乐目录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local Music Library"
+          }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "本地音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機音樂庫"
           }
         }
       }
@@ -12455,6 +12762,38 @@
         }
       }
     },
+    "标签分类" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tag Classification"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標籤分類"
+          }
+        }
+      }
+    },
+    "标签已校验，正在保存分类结果…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tags validated, saving classification results…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標籤已驗證，正在儲存分類結果…"
+          }
+        }
+      }
+    },
     "标题" : {
       "localizations" : {
         "en" : {
@@ -12537,6 +12876,7 @@
       }
     },
     "检查并更新索引" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12544,16 +12884,16 @@
             "value" : "Check and Update AI Recommendation Index"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "檢查並更新 AI 推薦索引"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查并更新 AI 推荐索引"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢查並更新 AI 推薦索引"
           }
         }
       }
@@ -12630,16 +12970,16 @@
             "value" : "Library contents changed; performing a full update"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "偵測到音樂庫內容變化；執行完整更新"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "检测到音乐库内容变化，完整更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "偵測到音樂庫內容變化；執行完整更新"
           }
         }
       }
@@ -12652,16 +12992,16 @@
             "value" : "Choose Modules & Reorder"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇模組並調整順序"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择模块并调整顺序"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇模組並調整順序"
           }
         }
       }
@@ -12706,16 +13046,16 @@
             "value" : "Playlists"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單"
           }
         }
       }
@@ -12728,16 +13068,16 @@
             "value" : "Playlist · %lld songs"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單 · %lld 首"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单 · %lld 首"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單 · %lld 首"
           }
         }
       }
@@ -12750,16 +13090,16 @@
             "value" : "Playlists (%lld)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單（%lld）"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单（%lld）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單（%lld）"
           }
         }
       }
@@ -12772,16 +13112,16 @@
             "value" : "Playlist “%@”"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單《%@》"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单《%@》"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單《%@》"
           }
         }
       }
@@ -12794,16 +13134,16 @@
             "value" : "Playlist Unavailable"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單不可用"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单不可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單不可用"
           }
         }
       }
@@ -12816,16 +13156,16 @@
             "value" : "Playlist Is Empty"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單為空"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单为空"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單為空"
           }
         }
       }
@@ -12838,16 +13178,16 @@
             "value" : "Playlist Name"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單名稱"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单名称"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單名稱"
           }
         }
       }
@@ -12860,16 +13200,16 @@
             "value" : "Playlist Actions"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單操作"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单操作"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單操作"
           }
         }
       }
@@ -12882,16 +13222,16 @@
             "value" : "Playlist Has No Songs Yet"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單暫無歌曲"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单暂无歌曲"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單暫無歌曲"
           }
         }
       }
@@ -12904,16 +13244,16 @@
             "value" : "Playlist Management & Ordering"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "播放清單管理與排序"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌单管理与排序"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放清單管理與排序"
           }
         }
       }
@@ -12942,16 +13282,16 @@
             "value" : "Song, album, artist, or playlist"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "歌曲、專輯、藝術家或播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌曲、专辑、艺术家或歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌曲、專輯、藝術家或播放清單"
           }
         }
       }
@@ -13000,6 +13340,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌曲中繼資料（目前播放曲目）"
+          }
+        }
+      }
+    },
+    "歌曲已下载，但无法整理到 LocalMusic 标准文件夹；仍可从下载缓存播放" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The song was downloaded but could not be organized into the LocalMusic folder layout; it can still play from the download cache."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌曲已下載，但無法整理到 LocalMusic 標準資料夾；仍可從下載快取播放"
           }
         }
       }
@@ -13140,16 +13496,16 @@
             "value" : "Loading Playlist…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在載入播放清單…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在加载歌单…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在載入播放清單…"
           }
         }
       }
@@ -13170,6 +13526,22 @@
         }
       }
     },
+    "正在后台分类" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Classifying in the background"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在背景分類"
+          }
+        }
+      }
+    },
     "正在处理…" : {
       "localizations" : {
         "en" : {
@@ -13182,6 +13554,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在處理…"
+          }
+        }
+      }
+    },
+    "正在扫描…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scanning…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在掃描…"
           }
         }
       }
@@ -13226,16 +13614,16 @@
             "value" : "Searching Music Library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在搜尋音樂庫"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在搜索音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在搜尋音樂庫"
           }
         }
       }
@@ -13296,16 +13684,16 @@
             "value" : "Testing Server…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在測試伺服器…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在测试服务器…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在測試伺服器…"
           }
         }
       }
@@ -13318,16 +13706,16 @@
             "value" : "Clearing AI Recommendation Index…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在清空 AI 推薦索引…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在清空 AI 推荐索引…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在清空 AI 推薦索引…"
           }
         }
       }
@@ -13372,16 +13760,32 @@
             "value" : "Requesting Local Network Permission…"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在申请本地网络权限…"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在申請本機網路權限…"
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "正在请求模型：第 %lld 批，%lld 首；标签组 %lld/%lld，已等待 %lld 秒（单次上限 %lld 秒）。" : {
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在申请本地网络权限…"
+            "value" : "Requesting classification: batch %lld, %lld songs; tag group %lld/%lld, waiting %lld seconds (limit per attempt: %lld seconds)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在請求模型：第 %lld 批，%lld 首；標籤組 %lld/%lld，已等待 %lld 秒（單次上限 %lld 秒）。"
           }
         }
       }
@@ -13398,6 +13802,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在讀取分類歌曲…"
+          }
+        }
+      }
+    },
+    "正在读取待分类歌曲…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading songs to classify…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在讀取待分類歌曲…"
           }
         }
       }
@@ -13426,16 +13846,16 @@
             "value" : "Loading AI Recommendation Index Status…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在讀取 AI 推薦索引狀態…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在读取 AI 推荐索引状态…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在讀取 AI 推薦索引狀態…"
           }
         }
       }
@@ -13720,16 +14140,16 @@
             "value" : "Add OpenSubsonic Music Server"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新增 OpenSubsonic 音樂伺服器"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加 OpenSubsonic 音乐服务器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增 OpenSubsonic 音樂伺服器"
           }
         }
       }
@@ -13742,16 +14162,16 @@
             "value" : "Add to Playlist"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新增到播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加到歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增到播放清單"
           }
         }
       }
@@ -13764,16 +14184,16 @@
             "value" : "Add to Playlist “%@”"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新增到播放清單《%@》"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加到歌单《%@》"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增到播放清單《%@》"
           }
         }
       }
@@ -13850,16 +14270,16 @@
             "value" : "Clear Audio Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清理音訊快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清理音频缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理音訊快取"
           }
         }
       }
@@ -13872,16 +14292,16 @@
             "value" : "Clear Audio Cache?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清理音訊快取？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清理音频缓存？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理音訊快取？"
           }
         }
       }
@@ -13894,16 +14314,16 @@
             "value" : "Clear Artwork Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清理封面快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清理封面缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理封面快取"
           }
         }
       }
@@ -13916,16 +14336,16 @@
             "value" : "Clear Artwork Cache?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清理封面快取？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清理封面缓存？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理封面快取？"
           }
         }
       }
@@ -13938,16 +14358,16 @@
             "value" : "Clear Lyrics Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清理歌詞快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清理歌词缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理歌詞快取"
           }
         }
       }
@@ -13960,16 +14380,16 @@
             "value" : "Clear Temporary Haptic Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清理臨時觸感快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清理临时触感缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理臨時觸感快取"
           }
         }
       }
@@ -14046,16 +14466,16 @@
             "value" : "Clear Local AI Recommendation Index?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清空本機 AI 推薦索引？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清空本机 AI 推荐索引？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空本機 AI 推薦索引？"
           }
         }
       }
@@ -14084,16 +14504,16 @@
             "value" : "Clear AI Recommendation Index"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清空 AI 推薦索引"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清空 AI 推荐索引"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空 AI 推薦索引"
           }
         }
       }
@@ -14106,16 +14526,16 @@
             "value" : "Clear AI Recommendation Index…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清空 AI 推薦索引…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清空 AI 推荐索引…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空 AI 推薦索引…"
           }
         }
       }
@@ -14128,16 +14548,16 @@
             "value" : "Failed to clear AI recommendation index: %@"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清空 AI 推薦索引失敗：%@"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清空 AI 推荐索引失败：%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清空 AI 推薦索引失敗：%@"
           }
         }
       }
@@ -14166,16 +14586,16 @@
             "value" : "Clear Public Music Metadata Cache"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清除公開音樂資料快取"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "清除公开音乐资料缓存"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除公開音樂資料快取"
           }
         }
       }
@@ -14508,16 +14928,16 @@
             "value" : "The catalog is stored in local SQLite and isolated per server. The AI assistant only queries what is needed to complete your request and never sends your entire music library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目錄儲存在本機 SQLite，並按伺服器隔離。AI 助理只查詢完成要求所需的內容，不會傳送整個音樂庫。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "目录保存在本机 SQLite，并按服务器隔离。AI 助手只查询完成请求所需的结果，不会发送整个音乐库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目錄儲存在本機 SQLite，並按伺服器隔離。AI 助理只查詢完成要求所需的內容，不會傳送整個音樂庫。"
           }
         }
       }
@@ -14530,16 +14950,16 @@
             "value" : "Music library may be out of date; refresh recommended"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂庫可能已過期，建議重新整理"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐库可能已过期，建议刷新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂庫可能已過期，建議重新整理"
           }
         }
       }
@@ -14704,6 +15124,22 @@
         }
       }
     },
+    "离开此页面后继续分类。暂停、失败或系统中断后可从已保存进度继续；系统可能限制后台运行时间。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Classification continues after you leave this page. After a pause, failure, or system interruption you can resume from the saved progress; the system may limit background runtime."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開此頁面後會繼續分類。暫停、失敗或系統中斷後可從已儲存的進度繼續；系統可能限制背景執行時間。"
+          }
+        }
+      }
+    },
     "离线下载" : {
       "localizations" : {
         "en" : {
@@ -14776,16 +15212,16 @@
             "value" : "Remove Current Server (Local Data Only)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除目前伺服器（僅清理本機資料）"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除当前服务器（仅清理本机）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除目前伺服器（僅清理本機資料）"
           }
         }
       }
@@ -14798,16 +15234,16 @@
             "value" : "Remove Music Server?"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移除音樂伺服器？"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除音乐服务器？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除音樂伺服器？"
           }
         }
       }
@@ -14924,6 +15360,38 @@
         }
       }
     },
+    "等待系统后台运行时间，回到前台后自动继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for background execution time; resumes automatically in the foreground"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待系統背景執行時間，回到前景後自動繼續"
+          }
+        }
+      }
+    },
+    "等待自动重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting to retry automatically"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待自動重試"
+          }
+        }
+      }
+    },
     "算法" : {
       "localizations" : {
         "en" : {
@@ -14936,6 +15404,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "演算法"
+          }
+        }
+      }
+    },
+    "管理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理"
           }
         }
       }
@@ -15140,16 +15624,16 @@
             "value" : "Edit Music Library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "編輯音樂庫"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "编辑音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯音樂庫"
           }
         }
       }
@@ -15242,16 +15726,16 @@
             "value" : "Audio Quality, Playback Controls & Mini Player"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音質、播放控制與迷你播放器"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音质、播放控制与迷你播放器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音質、播放控制與迷你播放器"
           }
         }
       }
@@ -15280,16 +15764,16 @@
             "value" : "Public Web Search"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "公開資料搜尋"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "公开资料搜索"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公開資料搜尋"
           }
         }
       }
@@ -15398,16 +15882,16 @@
             "value" : "Automatically Enable Music Haptics"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自動啟用 Music Haptics"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动启用 Music Haptics"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動啟用 Music Haptics"
           }
         }
       }
@@ -15440,6 +15924,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自訂 API 路徑"
+          }
+        }
+      }
+    },
+    "自适应思考" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adaptive thinking"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動調整思考"
           }
         }
       }
@@ -15578,6 +16078,29 @@
         }
       }
     },
+    "节奏清晰" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear rhythm"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节奏清晰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "節奏清晰"
+          }
+        }
+      }
+    },
     "若干分钟后停止" : {
       "localizations" : {
         "en" : {
@@ -15602,16 +16125,16 @@
             "value" : "Allow Server Transcoding on Cellular"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "行動網路允許伺服器轉碼"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "蜂窝网络允许服务器转码"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行動網路允許伺服器轉碼"
           }
         }
       }
@@ -15808,6 +16331,29 @@
         }
       }
     },
+    "试听两秒" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview for two seconds"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试听两秒"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試聽兩秒"
+          }
+        }
+      }
+    },
     "该歌单为只读歌单，无法删除。" : {
       "localizations" : {
         "en" : {
@@ -15816,16 +16362,16 @@
             "value" : "This playlist is read-only and cannot be deleted."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "該播放清單為唯讀播放清單，無法刪除。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "该歌单为只读歌单，无法删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該播放清單為唯讀播放清單，無法刪除。"
           }
         }
       }
@@ -15838,16 +16384,16 @@
             "value" : "This playlist will be deleted from both the music server and the local library; song files are not deleted."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "該播放清單會同時從音樂伺服器和本機目錄刪除，歌曲檔案不會被刪除。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "该歌单会同时从音乐服务器和本地目录删除，歌曲文件不会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該播放清單會同時從音樂伺服器和本機目錄刪除，歌曲檔案不會被刪除。"
           }
         }
       }
@@ -15860,16 +16406,16 @@
             "value" : "This item is no longer in your local library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "該項目已不在本機音樂庫中"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "该项目已不在本地音乐库中"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該項目已不在本機音樂庫中"
           }
         }
       }
@@ -15886,6 +16432,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "詳情"
+          }
+        }
+      }
+    },
+    "详情与进度可在设置中的标签分类查看。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See Tag Classification in Settings for details and progress."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細資訊與進度可在設定中的標籤分類查看。"
           }
         }
       }
@@ -15982,6 +16544,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請填寫模型名稱（如 gpt-4o-mini、deepseek-chat）。"
+          }
+        }
+      }
+    },
+    "请暂停音乐后试听。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause music before previewing."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请暂停音乐后试听。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請暫停音樂後試聽。"
           }
         }
       }
@@ -16138,16 +16723,16 @@
             "value" : "Library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂庫"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂庫"
           }
         }
       }
@@ -16160,16 +16745,16 @@
             "value" : "Music Library & Playback"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂庫與播放"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐库与播放"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂庫與播放"
           }
         }
       }
@@ -16182,16 +16767,16 @@
             "value" : "Music Library Statistics"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂庫統計"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐库统计"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂庫統計"
           }
         }
       }
@@ -16204,21 +16789,22 @@
             "value" : "Your Music Library Has No Songs Yet"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂庫還沒有歌曲"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐库还没有歌曲"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂庫還沒有歌曲"
+          }
         }
       }
     },
     "资料类型" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -16283,6 +16869,29 @@
         }
       }
     },
+    "轻" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Light"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輕"
+          }
+        }
+      }
+    },
     "辅强调" : {
       "localizations" : {
         "en" : {
@@ -16307,13 +16916,13 @@
             "value" : "e.g. https://music.example.com"
           }
         },
-        "zh-Hant" : {
+        "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "例如：https://music.example.com"
           }
         },
-        "zh-Hans" : {
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "例如：https://music.example.com"
@@ -16345,16 +16954,16 @@
             "value" : "e.g. Home Music Library"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "例如：家庭音樂庫"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "例如：家庭音乐库"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如：家庭音樂庫"
           }
         }
       }
@@ -16367,13 +16976,13 @@
             "value" : "e.g. https://music.example.com"
           }
         },
-        "zh-Hant" : {
+        "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "例如：https://music.example.com"
           }
         },
-        "zh-Hans" : {
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "例如：https://music.example.com"
@@ -16389,16 +16998,16 @@
             "value" : "Enter a song, album, artist, or playlist name. Auralis matches it in the local music library, even offline."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "輸入歌曲、專輯、藝人或播放清單名稱，Auralis 會在本機音樂庫中比對（離線可用）。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "输入歌曲、专辑、艺人或歌单名称，Auralis 会在本地音乐库中匹配（离线可用）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入歌曲、專輯、藝人或播放清單名稱，Auralis 會在本機音樂庫中比對（離線可用）。"
           }
         }
       }
@@ -16539,16 +17148,16 @@
             "value" : "No Playlists Yet"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "還沒有播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "还没有歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還沒有播放清單"
           }
         }
       }
@@ -16641,16 +17250,16 @@
             "value" : "This playlist is not in the current library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這個播放清單不在目前音樂庫中。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这个歌单不在当前音乐库中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個播放清單不在目前音樂庫中。"
           }
         }
       }
@@ -16663,16 +17272,16 @@
             "value" : "This playlist has no songs yet."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這個播放清單還沒有歌曲。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这个歌单还没有歌曲。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個播放清單還沒有歌曲。"
           }
         }
       }
@@ -16685,16 +17294,16 @@
             "value" : "This genre is not in the current library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這個流派不在目前音樂庫中。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这个流派不在当前音乐库中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個流派不在目前音樂庫中。"
           }
         }
       }
@@ -16739,16 +17348,16 @@
             "value" : "This artist is not in the current library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這位藝術家不在目前音樂庫中。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这位艺术家不在当前音乐库中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這位藝術家不在目前音樂庫中。"
           }
         }
       }
@@ -16761,16 +17370,16 @@
             "value" : "This album is not in the current library."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這張專輯不在目前音樂庫中。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这张专辑不在当前音乐库中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這張專輯不在目前音樂庫中。"
           }
         }
       }
@@ -16815,16 +17424,16 @@
             "value" : "Connect Navidrome or another OpenSubsonic server to see your music library here."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線 Navidrome 或其他 OpenSubsonic 伺服器後，你的音樂庫會顯示在這裡。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "连接 Navidrome 或其他 OpenSubsonic 服务器后，你的音乐库会显示在这里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線 Navidrome 或其他 OpenSubsonic 伺服器後，你的音樂庫會顯示在這裡。"
           }
         }
       }
@@ -16885,16 +17494,16 @@
             "value" : "Connect and sync your music library before building the AI recommendation index."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請先連線並同步音樂庫，再建立 AI 推薦索引。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "先连接并同步音乐库，再建立 AI 推荐索引。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先連線並同步音樂庫，再建立 AI 推薦索引。"
           }
         }
       }
@@ -16971,16 +17580,16 @@
             "value" : "Connect and sync a music server to see all songs here, or start shuffle play from Home."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線並同步音樂伺服器後，這裡會顯示全部歌曲；也可以先從首頁開始隨機播放。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "连接并同步音乐服务器后，这里会显示全部歌曲；也可以先从首页开始随机播放。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線並同步音樂伺服器後，這裡會顯示全部歌曲；也可以先從首頁開始隨機播放。"
           }
         }
       }
@@ -17025,16 +17634,16 @@
             "value" : "Connect a Music Server & Manage Downloads"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線音樂伺服器，管理離線下載"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "连接音乐服务器，管理离线下载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線音樂伺服器，管理離線下載"
           }
         }
       }
@@ -17079,16 +17688,16 @@
             "value" : "The selected playlists will be deleted from both the music server and the local library; song files are not deleted."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選中的播放清單會同時從音樂伺服器和本機目錄刪除，歌曲檔案不會被刪除。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "选中的歌单会同时从音乐服务器和本地目录删除，歌曲文件不会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選中的播放清單會同時從音樂伺服器和本機目錄刪除，歌曲檔案不會被刪除。"
           }
         }
       }
@@ -17121,6 +17730,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇一個項目"
+          }
+        }
+      }
+    },
+    "选择与你的模型兼容的思考方式。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the thinking mode your model supports."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇與你的模型相容的思考方式。"
           }
         }
       }
@@ -17269,6 +17894,22 @@
         }
       }
     },
+    "配置 AI" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configure AI"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定 AI"
+          }
+        }
+      }
+    },
     "配置 API Key" : {
       "localizations" : {
         "en" : {
@@ -17309,16 +17950,16 @@
             "value" : "Configure AI Model…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定 AI 模型…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "配置 AI 模型…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定 AI 模型…"
           }
         }
       }
@@ -17340,6 +17981,7 @@
       }
     },
     "采样率未知" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -17395,16 +18037,16 @@
             "value" : "Rename Playlist"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重命名播放清單"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "重命名歌单"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重命名播放清單"
           }
         }
       }
@@ -17433,16 +18075,32 @@
             "value" : "Rebuild"
           }
         },
-        "zh-Hant" : {
+        "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新建立"
           }
         },
-        "zh-Hans" : {
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新建立"
+          }
+        }
+      }
+    },
+    "重新扫描全部" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rescan All"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新掃描全部"
           }
         }
       }
@@ -17487,16 +18145,16 @@
             "value" : "Rematch Music Identities…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新比對音樂身分…"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新匹配音乐身份…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新比對音樂身分…"
           }
         }
       }
@@ -17529,6 +18187,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重試下載《%@》"
+          }
+        }
+      }
+    },
+    "重试无标签曲目" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry Untagged Tracks"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試無標籤曲目"
           }
         }
       }
@@ -17701,16 +18375,32 @@
             "value" : "Random"
           }
         },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "随机播放"
+          }
+        },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "隨機播放"
           }
-        },
-        "zh-Hans" : {
+        }
+      }
+    },
+    "隔空播放" : {
+      "localizations" : {
+        "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "随机播放"
+            "value" : "AirPlay"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirPlay"
           }
         }
       }
@@ -17739,16 +18429,16 @@
             "value" : "Music Downloads (MoviePilot)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂下載（MoviePilot）"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐下载（MoviePilot）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂下載（MoviePilot）"
           }
         }
       }
@@ -17761,16 +18451,16 @@
             "value" : "Music Downloads (MoviePilot) Not Configured"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂下載（MoviePilot）未設定"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐下载（MoviePilot）未配置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂下載（MoviePilot）未設定"
           }
         }
       }
@@ -17823,6 +18513,29 @@
         }
       }
     },
+    "音乐沉浸" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Immersive music"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音乐沉浸"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂沉浸"
+          }
+        }
+      }
+    },
     "音乐身份匹配已重置；下次打开歌曲信息/鉴赏时将重新识别 MBID。" : {
       "localizations" : {
         "en" : {
@@ -17831,16 +18544,16 @@
             "value" : "Music identities will be rematched; MBIDs will be identified again the next time you open song info or appreciation."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂身分比對已重設；下次開啟歌曲資訊或鑑賞時會重新識別 MBID。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音乐身份匹配已重置；下次打开歌曲信息或鉴赏时会重新识别 MBID。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音樂身分比對已重設；下次開啟歌曲資訊或鑑賞時會重新識別 MBID。"
           }
         }
       }
@@ -17910,6 +18623,7 @@
       }
     },
     "音频格式，点击切换采样率" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -17965,16 +18679,16 @@
             "value" : "About %lld MB; songs can play offline after download. Already-downloaded songs are skipped automatically."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "預計佔用約 %lld MB；下載完成後可離線播放，已下載的歌曲會自動跳過。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "预计占用约 %lld MB；下载完成后可离线播放，已下载的歌曲会自动跳过。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預計佔用約 %lld MB；下載完成後可離線播放，已下載的歌曲會自動跳過。"
           }
         }
       }
@@ -18068,16 +18782,16 @@
             "value" : "Home Content"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "首頁內容"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "首页内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首頁內容"
           }
         }
       }
@@ -18114,22 +18828,6 @@
         }
       }
     },
-    "默认每批 8 首；容量不足或结果不完整时自动缩小批量。逐首校验，整批通过后保存。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Classify up to 8 songs per batch. Smaller capacities or incomplete results reduce the batch size. Each song is validated before the whole batch is saved."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "預設每批 8 首；容量不足或結果不完整時自動縮小批量。逐首校驗，整批通過後儲存。"
-          }
-        }
-      }
-    },
     "默认关闭 ReplayGain。启用后优先使用服务器返回的真实 Track/Album Gain；缺少标签时不做普通音量归一化。" : {
       "localizations" : {
         "en" : {
@@ -18138,16 +18836,16 @@
             "value" : "ReplayGain is off by default. When enabled, the Track/Album Gain returned by the server is preferred; volume is not forced when gain tags are missing."
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "預設關閉 ReplayGain。啟用後優先使用伺服器回傳的 Track/Album Gain；沒有增益標籤時不強行調整音量。"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "默认关闭 ReplayGain。启用后优先使用服务器返回的 Track/Album Gain；没有增益标签时不强行调整音量。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設關閉 ReplayGain。啟用後優先使用伺服器回傳的 Track/Album Gain；沒有增益標籤時不強行調整音量。"
           }
         }
       }
@@ -18164,6 +18862,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預設只顯示數量摘要，具體資訊需手動展開。記憶與技能只存在本機 App Support，不會上傳；每次 AI 對話開始時會按需註入相關記憶。"
+          }
+        }
+      }
+    },
+    "默认每批 8 首；容量不足或结果不完整时自动缩小批量。逐首校验，整批通过后保存。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Classify up to 8 songs per batch. Smaller capacities or incomplete results reduce the batch size. Each song is validated before the whole batch is saved."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設每批 8 首；容量不足或結果不完整時自動縮小批量。逐首校驗，整批通過後儲存。"
           }
         }
       }
