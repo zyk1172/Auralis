@@ -164,7 +164,20 @@
       }
     },
     "原生工具探测第一阶段收到工具调用，但回灌模拟工具结果后未收到第二轮回答；这是瞬时观测，不会据此关闭原生工具。" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The native tool probe received a tool call in the first round but no second-round answer after the simulated tool result was fed back; this is a transient observation and does not disable native tools."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生工具探測第一階段收到工具呼叫，但回灌模擬工具結果後未收到第二輪回答；這是暫時性觀測，不會據此關閉原生工具。"
+          }
+        }
+      }
     },
     "只回复 OK。" : {
       "localizations" : {
@@ -231,7 +244,20 @@
       }
     },
     "工具结果回灌被服务端拒绝（tool_call_id 配对协议失败）：%@" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server rejected the tool result feedback (tool_call_id pairing protocol failure): %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具結果回灌被伺服器拒絕（tool_call_id 配對協定失敗）：%@"
+          }
+        }
+      }
     },
     "当前接口协议不能由 OpenAI Provider 处理：%@。请检查协议选择。" : {
       "localizations" : {

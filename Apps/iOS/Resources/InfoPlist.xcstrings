@@ -145,10 +145,22 @@
       "comment" : "Privacy - Siri Usage Description",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auralis needs Siri access so you can play your music with voice commands like “Play music with Auralis.”"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "new",
             "value" : "Auralis 需要 Siri 权限，才能通过「用 Auralis 播放音乐」这类语音指令播放你的音乐。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auralis 需要 Siri 權限，才能透過「用 Auralis 播放音樂」這類語音指令播放你的音樂。"
           }
         }
       }
