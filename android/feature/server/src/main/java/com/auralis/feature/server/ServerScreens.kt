@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -91,6 +92,7 @@ fun ServerListScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
+            .statusBarsPadding()
             .imePadding(),
     ) {
         HeaderRow(
@@ -105,7 +107,20 @@ fun ServerListScreen(
             },
         )
         HorizontalDivider(color = colors.separator)
+        state.lastError?.let { error ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(AuralisSpacing.medium),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(error, color = colors.error, modifier = Modifier.weight(1f))
+                TextButton(onClick = { state.load() }) { Text(stringResource(AuralisR.string.retry)) }
+            }
+        }
         when {
+            state.switching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = colors.accent)
+            }
+            state.lastError != null && state.servers.isEmpty() -> Unit
             !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = colors.accent)
             }
@@ -313,6 +328,7 @@ fun ServerFormScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background)
+            .statusBarsPadding()
             .imePadding(),
     ) {
         HeaderRow(

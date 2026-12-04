@@ -113,6 +113,8 @@ class ServerClientRegistry(
 
     companion object {
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            // enqueue() 默认每主机只允许 5 路；与目录同步的 6 路上限对齐。
+            .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 6 })
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()

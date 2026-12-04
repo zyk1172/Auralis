@@ -20,9 +20,15 @@ import com.auralis.core.domain.AlbumId
 import com.auralis.core.domain.ArtistId
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -212,6 +218,8 @@ class ProductionServerConnector(
 
             else -> ProbeResult(ProbeKind.Failed)
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         ProbeResult(ProbeKind.Unreachable)
     }
@@ -269,13 +277,22 @@ class ProductionServerConnector(
 
         // 先写新凭据再认证（Apple 顺序：storingCredential → authenticating）。
         _stage.value = ConnectionStage.StoringCredential
-        vault.store(credentialRef, secret)
-
-        val selection = selectEndpoint(candidate)
+        val selection = try {
+            vault.store(credentialRef, secret)
+            selectEndpoint(candidate)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { rollback(serverId, credentialRef, previousSecret, previousAccount) }
+            _stage.value = ConnectionStage.Done
+            throw e
+        }
         return when (selection) {
             is EndpointSelection.Reachable -> {
                 val outcome = try {
                     syncOnEndpoint(selection.endpoint, candidate)
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable) { rollback(serverId, credentialRef, previousSecret, previousAccount) }
+                    _stage.value = ConnectionStage.Done
+                    throw e
                 } catch (e: Exception) {
                     rollback(serverId, credentialRef, previousSecret, previousAccount)
                     _stage.value = ConnectionStage.Done
@@ -446,17 +463,17 @@ class ProductionServerConnector(
         _stage.value = ConnectionStage.Authenticating
         client.ping()
         _stage.value = ConnectionStage.DetectingCapabilities
-        runCatching { client.capabilities() }
+        optionalRequest { client.capabilities() }
         _stage.value = ConnectionStage.LoadingLibrary
 
-        val artists = runCatching { client.artists() }.getOrDefault(emptyList())
+        val artists = optionalRequest { client.artists() }.getOrDefault(emptyList())
         val albums = fetchAllAlbums(client)
         val tracks = ArrayList<Track>()
         val albumPage = ArrayList<Album>()
         albums.chunked(6).forEachIndexed { index, chunk ->
-            // Apple：专辑列表 + 6 并发专辑详情补全曲目。
-            val details = chunk.mapNotNull { album ->
-                runCatching { client.album(album.id.value) }.getOrNull()
+            // 保留 6 路并发；任何专辑最终失败都不得覆盖旧目录快照。
+            val details = coroutineScope {
+                chunk.map { album -> async { fetchRequiredAlbum(client, album.id.value) } }.awaitAll()
             }
             details.forEach { detail ->
                 val albumDomain = dtoToAlbum(detail, account.id)
@@ -467,16 +484,16 @@ class ProductionServerConnector(
             }
             if (index % 10 == 9) delay(1)
         }
-        val genres = runCatching { client.genres() }.getOrDefault(emptyList())
-        val playlists = runCatching { client.playlists() }.getOrDefault(emptyList())
+        val genres = optionalRequest { client.genres() }.getOrDefault(emptyList())
+        val playlists = optionalRequest { client.playlists() }.getOrDefault(emptyList())
         // 服务器收藏回流：失败不阻断主流程，保留本地现状。
-        val starredIds = runCatching { client.starred().song.mapNotNull { it.id?.value } }.getOrDefault(emptyList())
+        val starredIds = optionalRequest { client.starred().song.mapNotNull { it.id?.value } }.getOrDefault(emptyList())
 
         _stage.value = ConnectionStage.SavingLibrary
         repository.commitCatalogSnapshot(
             serverId = account.id,
             artists = artists,
-            albums = if (albumPage.isNotEmpty()) albumPage else albums,
+            albums = albumPage,
             tracks = tracks,
             genres = genres,
             playlists = playlists,
@@ -490,15 +507,46 @@ class ProductionServerConnector(
         return ConnectionOutcome.Success(account.id, tracks.size)
     }
 
+    private suspend fun <T> optionalRequest(block: suspend () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    private suspend fun fetchRequiredAlbum(client: OpenSubsonicClient, id: String): AlbumDetail {
+        repeat(3) { attempt ->
+            try {
+                val detail = client.album(id)
+                check(detail != null && detail.id?.value == id) { "专辑详情缺失或 ID 不一致" }
+                return detail
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val kind = (e as? OpenSubsonicException)?.kind
+                val retryable = kind == OpenSubsonicError.NetworkUnavailable ||
+                    kind == OpenSubsonicError.Unreachable || kind == OpenSubsonicError.TimedOut ||
+                    (kind is OpenSubsonicError.Server && kind.code in setOf(408, 429))
+                if (attempt == 2 || !retryable) {
+                    throw IllegalStateException("专辑同步失败（$id），已停止提交不完整目录", e)
+                }
+                delay(250L * (attempt + 1))
+            }
+        }
+        error("unreachable")
+    }
+
     private suspend fun fetchAllAlbums(client: OpenSubsonicClient): List<Album> {
         val result = ArrayList<Album>()
         var offset = 0
         while (true) {
             val page = client.albums(offset = offset)
             result.addAll(page)
+            check(result.size <= MAX_SYNC_ALBUMS) { "专辑数量超过同步上限，已停止提交不完整目录" }
             if (page.size < OpenSubsonicClient.DEFAULT_ALBUM_PAGE_SIZE) break
             offset += page.size
-            if (result.size > MAX_SYNC_ALBUMS) break
         }
         return result
     }
@@ -518,6 +566,8 @@ class ProductionServerConnector(
         }.getOrNull() ?: return ConnectionOutcome.Failed("服务器尚未连接")
         return try {
             syncOnEndpoint(endpoint, account)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ConnectionOutcome.Failed("同步失败：${e.message ?: "未知错误"}")
         }

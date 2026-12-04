@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.auralis.core.data.connector.EndpointKind
 import com.auralis.core.data.graph.AuralisGraph
 import com.auralis.core.domain.ServerAccount
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -37,13 +38,21 @@ class ServerListState(
     var lastError by mutableStateOf<String?>(null)
         private set
 
+    var switching by mutableStateOf(false)
+        private set
+
     fun load() {
+        if (switching) return
+        loaded = false
+        lastError = null
         scope.launch {
-            runCatching {
+            try {
                 servers = graph.catalogRepository.servers()
                 activeServerId = graph.preferences.activeServerIdValue()
-            }.onFailure {
-                lastError = context.getString(R.string.server_load_failed, it.message ?: "")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = context.getString(R.string.server_load_failed, e.message ?: "")
             }
             loaded = true
         }
@@ -58,20 +67,33 @@ class ServerListState(
 
     /** 点行切换当前服务器；若已有任何服务器则进入主界面。 */
     fun switchTo(account: ServerAccount) {
-        scope.launch { graph.preferences.setActiveServerId(account.id.value) }
-        activeServerId = account.id.value
-        onEnter()
+        if (switching) return
+        switching = true
+        lastError = null
+        scope.launch {
+            try {
+                graph.preferences.setActiveServerId(account.id.value)
+                activeServerId = account.id.value
+                onEnter()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = context.getString(R.string.server_failed_connect, e.message ?: "")
+            } finally {
+                switching = false
+            }
+        }
     }
 
     /** 空状态下的添加按钮。 */
-    fun add() = onAdd()
+    fun add() { if (!switching) onAdd() }
 
     /** 行内编辑。 */
-    fun edit(account: ServerAccount) = onEdit(account)
+    fun edit(account: ServerAccount) { if (!switching) onEdit(account) }
 
     /** 请求删除：弹确认框（不立即删）。 */
     fun requestDelete(account: ServerAccount) {
-        pendingDelete = account
+        if (!switching) pendingDelete = account
     }
 
     fun dismissDelete() {
