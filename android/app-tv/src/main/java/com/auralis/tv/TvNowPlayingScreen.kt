@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auralis.core.data.graph.AuralisGraph
 import com.auralis.core.designsystem.AuralisColorScheme
+import com.auralis.core.designsystem.AuralisMotionSpec
 import com.auralis.core.designsystem.LocalAuralisTheme
 import com.auralis.core.designsystem.LocalReduceMotion
 import com.auralis.core.designsystem.R as AuralisR
@@ -212,7 +213,7 @@ fun TvNowPlayingScreen(
         val targetLeading = if (playerContext == TvPlayerContext.None) centeredLeading else contextPlayerLeading
         val playerLeading by animateDpAsState(
             targetValue = targetLeading,
-            animationSpec = if (reduceMotion) snap() else tween(durationMillis = 250),
+            animationSpec = AuralisMotionSpec.quick(reduceMotion),
             label = "tv-player-leading",
         )
 
@@ -268,16 +269,16 @@ fun TvNowPlayingScreen(
             enter = if (reduceMotion) {
                 fadeIn(tween(1))
             } else {
-                fadeIn(tween(210)) + slideInHorizontally(
-                    animationSpec = tween(250),
+                fadeIn(AuralisMotionSpec.quick(reduceMotion)) + slideInHorizontally(
+                    animationSpec = AuralisMotionSpec.quick(reduceMotion),
                     initialOffsetX = { it / 10 },
                 )
             },
             exit = if (reduceMotion) {
                 fadeOut(tween(1))
             } else {
-                fadeOut(tween(160)) + slideOutHorizontally(
-                    animationSpec = tween(210),
+                fadeOut(AuralisMotionSpec.micro(reduceMotion)) + slideOutHorizontally(
+                    animationSpec = AuralisMotionSpec.quick(reduceMotion),
                     targetOffsetX = { it / 12 },
                 )
             },
@@ -970,12 +971,12 @@ private fun TvLyricsPanel(
                 val current = index == activeIndex
                 val lineScale by animateFloatAsState(
                     targetValue = if (current) 1f else (23f / 29f),
-                    animationSpec = if (reduceMotion) snap() else tween(220),
+                    animationSpec = AuralisMotionSpec.quick(reduceMotion),
                     label = "tv-lyric-scale-$index",
                 )
                 val lineAlpha by animateFloatAsState(
                     targetValue = if (current) 1f else 0.55f,
-                    animationSpec = if (reduceMotion) snap() else tween(220),
+                    animationSpec = AuralisMotionSpec.quick(reduceMotion),
                     label = "tv-lyric-alpha-$index",
                 )
                 val start = line.startTimeSeconds

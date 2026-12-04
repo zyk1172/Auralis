@@ -3,8 +3,7 @@ package com.auralis.tv
 
 import android.view.SoundEffectConstants
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
+import com.auralis.core.designsystem.AuralisMotionSpec
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
@@ -240,7 +239,7 @@ fun Modifier.tvFocusVisual(
     }
     val scale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 110),
+        animationSpec = AuralisMotionSpec.micro(reduceMotion),
         label = "tv-focus-scale",
     )
     return this

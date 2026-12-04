@@ -58,11 +58,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.auralis.core.designsystem.AnimatedIcon
 import com.auralis.core.designsystem.AuralisChrome
 import com.auralis.core.designsystem.AuralisChromeSurfaceRole
 import com.auralis.core.designsystem.AuralisRadius
 import com.auralis.core.designsystem.AuralisSpacing
 import com.auralis.core.designsystem.LocalAuralisTheme
+import com.auralis.core.designsystem.LocalReduceMotion
 import com.auralis.core.designsystem.R as AuralisR
 import com.auralis.core.designsystem.auralisChromeSurface
 
@@ -416,11 +418,12 @@ private fun AssistantInputDock(
                 .size(44.dp)
                 .assistantTvFocus(CircleShape, enabled = if (isRunning) true else canSend),
         ) {
-            Icon(
+            AnimatedIcon(
                 imageVector = if (isRunning) Icons.Filled.Stop else Icons.AutoMirrored.Filled.Send,
                 contentDescription = stringResource(if (isRunning) R.string.assistant_stop else R.string.assistant_send),
                 tint = if (isRunning) colors.error else if (canSend) colors.accent else colors.secondaryText.copy(alpha = 0.4f),
                 modifier = Modifier.size(24.dp),
+                reduceMotion = LocalReduceMotion.current,
             )
         }
     }

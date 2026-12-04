@@ -3,8 +3,6 @@ package com.auralis.feature.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -114,7 +112,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.auralis.core.data.graph.AuralisGraph
+import com.auralis.core.designsystem.AnimatedIcon
 import com.auralis.core.designsystem.AuralisChrome
+import com.auralis.core.designsystem.AuralisMotionSpec
 import com.auralis.core.designsystem.AuralisRadius
 import com.auralis.core.designsystem.AuralisSpacing
 import com.auralis.core.designsystem.LocalAuralisTheme
@@ -359,8 +359,8 @@ internal fun NowPlayingChromeLayout(
         ) {
             AnimatedVisibility(
                 visible = !chromeHidden,
-                enter = fadeIn(tween(if (reduceMotion) 160 else 420)),
-                exit = fadeOut(tween(if (reduceMotion) 160 else 420)),
+                enter = fadeIn(AuralisMotionSpec.emphasized(reduceMotion)),
+                exit = fadeOut(AuralisMotionSpec.emphasized(reduceMotion)),
             ) {
                 var drag by remember { mutableStateOf(0f) }
                 val density = LocalDensity.current
@@ -545,7 +545,7 @@ private fun HeroContent(track: Track, isPlaying: Boolean, artworkSide: Dp? = nul
         val artworkScale by
             animateFloatAsState(
                 targetValue = NowPlayingUiPolicy.artworkScale(isPlaying),
-                animationSpec = if (reduceMotion) snap() else tween(420),
+                animationSpec = AuralisMotionSpec.emphasized(reduceMotion),
                 label = "player-artwork-scale",
             )
         val maxGlowCanvas = minOf(maxWidth, maxHeight)
@@ -964,7 +964,7 @@ private fun PlaybackControlsArea(
                         },
                         modifier = Modifier.size(44.dp),
                     ) {
-                        Icon(
+                        AnimatedIcon(
                             if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                             contentDescription =
                                 stringResource(
@@ -973,6 +973,7 @@ private fun PlaybackControlsArea(
                                 ),
                             tint = if (isFavorite) colors.accent else colors.secondaryText,
                             modifier = Modifier.size(24.dp),
+                            reduceMotion = reduceMotion,
                         )
                     }
                 }
@@ -981,11 +982,11 @@ private fun PlaybackControlsArea(
         AnimatedVisibility(
             visible = !chromeHidden,
             enter =
-                fadeIn(tween(if (reduceMotion) 160 else 420)) +
-                    expandVertically(tween(if (reduceMotion) 0 else 420)),
+                fadeIn(AuralisMotionSpec.emphasized(reduceMotion)) +
+                    expandVertically(AuralisMotionSpec.emphasized(reduceMotion)),
             exit =
-                fadeOut(tween(if (reduceMotion) 160 else 420)) +
-                    shrinkVertically(tween(if (reduceMotion) 0 else 420)),
+                fadeOut(AuralisMotionSpec.emphasized(reduceMotion)) +
+                    shrinkVertically(AuralisMotionSpec.emphasized(reduceMotion)),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1038,13 +1039,14 @@ private fun PlaybackControlsArea(
                             ),
                         tag = "player.playMode",
                     ) {
-                        Icon(
+                        AnimatedIcon(
                             playback.playMode.icon(),
                             contentDescription = null,
                             tint =
                                 if (playback.playMode == PlayMode.Sequential) colors.secondaryText
                                 else colors.accent,
                             modifier = Modifier.size(24.dp),
+                            reduceMotion = reduceMotion,
                         )
                     }
                     TransportButton(
@@ -1086,7 +1088,7 @@ private fun PlaybackControlsArea(
                                         .background(colors.accent)
                                         .testTag("player.playPause"),
                             ) {
-                                Icon(
+                                AnimatedIcon(
                                     if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription =
                                         stringResource(
@@ -1095,6 +1097,7 @@ private fun PlaybackControlsArea(
                                         ),
                                     tint = colors.background,
                                     modifier = Modifier.size(playButtonSize * 0.40f),
+                                    reduceMotion = reduceMotion,
                                 )
                             }
                         }
@@ -1328,11 +1331,12 @@ private fun PlayerTrackIdentity(track: Track) {
 @Composable
 private fun DislikeIcon(active: Boolean, contentDescription: String?, tint: Color) {
     Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-        Icon(
+        AnimatedIcon(
             if (active) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = contentDescription,
             tint = tint,
             modifier = Modifier.size(22.dp),
+            reduceMotion = LocalReduceMotion.current,
         )
         Canvas(Modifier.fillMaxSize()) {
             val inset = size.minDimension * 0.16f

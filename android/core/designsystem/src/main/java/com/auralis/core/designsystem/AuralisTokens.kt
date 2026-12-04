@@ -66,6 +66,18 @@ object AuralisMotion {
     const val DOCK_DURATION_MS = 500
     const val DOCK_REDUCED_DURATION_MS = 180
     const val CARD_DURATION_MS = 220
+
+    // 对齐 Swift `AuralisMotion.swift` 的四档时长（无装饰性回弹）。
+    // micro: 微小状态切换（图标替换、开关）；quick: 局部强调；
+    // standard: 常规布局/颜色过渡；emphasized: 显著的结构性变化。
+    const val MICRO_MS = 180
+    const val QUICK_MS = 240
+    const val STANDARD_MS = 360
+    const val EMPHASIZED_MS = 420
+
+    // 分区/内容切换的交叉淡化；reduce-motion 下保留极短 fade 避免内容闪烁。
+    const val CROSSFADE_MS = 200
+    const val CROSSFADE_REDUCED_MS = 100
 }
 
 @Immutable
