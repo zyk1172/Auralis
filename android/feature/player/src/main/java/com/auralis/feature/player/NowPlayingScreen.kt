@@ -972,8 +972,6 @@ private fun PlaybackControlsArea(
                                     else AuralisR.string.favorite
                                 ),
                             tint = if (isFavorite) colors.accent else colors.secondaryText,
-                            modifier = Modifier.size(24.dp),
-                            reduceMotion = reduceMotion,
                         )
                     }
                 }
@@ -1045,8 +1043,6 @@ private fun PlaybackControlsArea(
                             tint =
                                 if (playback.playMode == PlayMode.Sequential) colors.secondaryText
                                 else colors.accent,
-                            modifier = Modifier.size(24.dp),
-                            reduceMotion = reduceMotion,
                         )
                     }
                     TransportButton(
@@ -1096,8 +1092,7 @@ private fun PlaybackControlsArea(
                                             else AuralisR.string.play
                                         ),
                                     tint = colors.background,
-                                    modifier = Modifier.size(playButtonSize * 0.40f),
-                                    reduceMotion = reduceMotion,
+                                    size = playButtonSize * 0.40f,
                                 )
                             }
                         }
@@ -1335,8 +1330,7 @@ private fun DislikeIcon(active: Boolean, contentDescription: String?, tint: Colo
             if (active) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(22.dp),
-            reduceMotion = LocalReduceMotion.current,
+            size = 22.dp,
         )
         Canvas(Modifier.fillMaxSize()) {
             val inset = size.minDimension * 0.16f

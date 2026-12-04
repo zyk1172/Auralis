@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 package com.auralis.feature.assistant
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -37,14 +39,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.auralis.core.designsystem.AuralisMotionSpec
 import com.auralis.core.designsystem.AuralisRadius
 import com.auralis.core.designsystem.AuralisSpacing
@@ -56,8 +66,7 @@ import java.util.Locale
 
 /**
  * 气泡/状态行的统一进入过渡，对齐 iOS `AssistantView` 的消息淡入。
- * 每个气泡实例用 [remember] 保证进入动画只播一次——流式半成品气泡虽然内容会
- * 增量变化，但组件实例不重建，因此不会反复闪烁。
+ * 在绘制层做过渡，让列表从第一帧就能测量内容高度。保存播放标记，滚出屏幕后也不重播。
  */
 @Composable
 internal fun BubbleEntrance(
@@ -65,45 +74,51 @@ internal fun BubbleEntrance(
     content: @Composable () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
-    AnimatedVisibility(
-        visible = visible,
-        modifier = modifier,
-        enter =
-            fadeIn(AuralisMotionSpec.crossFade(reduceMotion)) +
-                slideInVertically(
-                    animationSpec = AuralisMotionSpec.crossFade(reduceMotion),
-                    initialOffsetY = { it / 6 },
-                ),
+    var entered by rememberSaveable { mutableStateOf(false) }
+    val progress = remember { Animatable(if (entered) 1f else 0f) }
+    LaunchedEffect(reduceMotion) {
+        entered = true
+        progress.animateTo(1f, AuralisMotionSpec.crossFade(reduceMotion))
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            alpha = progress.value
+            translationY = if (reduceMotion) 0f else size.height * (1f - progress.value) / 6f
+        },
     ) {
         content()
     }
 }
 
-/** 流式正文尾部的打字光标（▌）：仅在运行中显示，随 reduce-motion 静止。 */
+private const val StreamingCursorId = "assistant-streaming-cursor"
+
+/** 减少动态效果时绘制静止光标，不启动动画。 */
 @Composable
-private fun StreamingCursor(tint: androidx.compose.ui.graphics.Color) {
-    val reduceMotion = LocalReduceMotion.current
-    val transition = rememberInfiniteTransition(label = "assistant-streaming-cursor")
-    val alpha by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "assistant-streaming-cursor-alpha",
-    )
+private fun StreamingCursor(tint: Color) {
+    val pulse = if (LocalReduceMotion.current) null else {
+        rememberInfiniteTransition(label = StreamingCursorId).animateFloat(
+            initialValue = 1f,
+            targetValue = 0.15f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 700),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "assistant-streaming-cursor-alpha",
+        )
+    }
     Box(
-        modifier =
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
             Modifier
-                .padding(start = 2.dp)
+                .padding(start = 1.dp)
                 .width(2.dp)
-                .height(16.dp)
-                .alpha(if (reduceMotion) 1f else alpha)
+                .fillMaxHeight(0.8f)
+                .graphicsLayer { alpha = pulse?.value ?: 1f }
                 .background(tint),
-    )
+        )
+    }
 }
 
 /** 用户气泡：accent 22% 底、右对齐（对齐 Swift AssistantView）。 */
@@ -176,24 +191,32 @@ internal fun AssistantBubble(
 @Composable
 internal fun StreamingTextBubble(text: String, modifier: Modifier = Modifier) {
     val colors = LocalAuralisTheme.current.colors
-    BubbleEntrance(modifier = modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = AuralisSpacing.xSmall),
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.primaryText,
-                modifier = Modifier
-                    .background(colors.elevated, RoundedCornerShape(AuralisRadius.medium))
-                    .padding(horizontal = AuralisSpacing.medium, vertical = AuralisSpacing.small)
-                    .widthIn(max = 520.dp),
-            )
-            StreamingCursor(tint = colors.accent)
+    val visibleText = remember(text) {
+        buildAnnotatedString {
+            append(text)
+            appendInlineContent(StreamingCursorId)
         }
+    }
+    val inlineContent = remember(colors.accent) {
+        mapOf(
+            StreamingCursorId to InlineTextContent(
+                placeholder = Placeholder(0.35.em, 1.em, PlaceholderVerticalAlign.TextCenter),
+            ) { StreamingCursor(colors.accent) },
+        )
+    }
+    BubbleEntrance(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = visibleText,
+            inlineContent = inlineContent,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.primaryText,
+            modifier = Modifier
+                .padding(vertical = AuralisSpacing.xSmall)
+                .background(colors.elevated, RoundedCornerShape(AuralisRadius.medium))
+                .padding(horizontal = AuralisSpacing.medium, vertical = AuralisSpacing.small)
+                .widthIn(max = 520.dp)
+                .semantics { this.text = AnnotatedString(text) },
+        )
     }
 }
 
