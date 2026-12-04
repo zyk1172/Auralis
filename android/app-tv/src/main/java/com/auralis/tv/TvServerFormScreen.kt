@@ -265,32 +265,35 @@ fun TvServerFormScreen(
         }
 
         HorizontalDivider(color = colors.separator)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 48.dp, vertical = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(
-                onClick = { state.runTest() },
-                enabled = !state.busy && !state.isTesting && editingField < 0,
-                modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp)),
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 1120.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 48.dp, vertical = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (state.isTesting) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.accent)
-                    Spacer(Modifier.width(10.dp))
-                    Text(stringResource(ServerR.string.server_testing))
-                } else {
-                    Text(stringResource(AuralisR.string.test_connection))
+                OutlinedButton(
+                    onClick = { state.runTest() },
+                    enabled = !state.busy && !state.isTesting && editingField < 0,
+                    modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp)),
+                ) {
+                    if (state.isTesting) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.accent)
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(ServerR.string.server_testing))
+                    } else {
+                        Text(stringResource(AuralisR.string.test_connection))
+                    }
                 }
-            }
-            Spacer(Modifier.weight(1f))
-            Button(
-                onClick = { state.save() },
-                enabled = state.canSave() && editingField < 0,
-                modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp)),
-            ) {
-                Text(stringResource(if (state.busy) ServerR.string.server_saving else AuralisR.string.save))
+                Spacer(Modifier.weight(1f))
+                Button(
+                    onClick = { state.save() },
+                    enabled = state.canSave() && editingField < 0,
+                    modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp)),
+                ) {
+                    Text(stringResource(if (state.busy) ServerR.string.server_saving else AuralisR.string.save))
+                }
             }
         }
     }

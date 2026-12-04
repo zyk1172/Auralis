@@ -46,7 +46,6 @@ import com.auralis.core.designsystem.rememberSystemReduceMotion
 import com.auralis.core.domain.ServerAccount
 import com.auralis.feature.assistant.AssistantCoordinator
 import com.auralis.feature.home.HomeLayoutEditScreen
-import com.auralis.feature.server.ServerListScreen
 import com.auralis.feature.settings.AiSettingsPage
 import com.auralis.feature.settings.SettingsScreen
 
@@ -169,7 +168,7 @@ private fun AppRoot(graph: AuralisGraph) {
                 }
             }
 
-            is Route.ManageServers -> ServerListScreen(
+            is Route.ManageServers -> TvServerListScreen(
                 graph = graph,
                 onAdd = { route = Route.AddServer(fromManage = true) },
                 onEdit = { account -> route = Route.EditServer(account, fromManage = true) },

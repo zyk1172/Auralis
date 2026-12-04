@@ -23,6 +23,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -454,10 +457,13 @@ class ProductionServerConnector(
         val tracks = ArrayList<Track>()
         val albumPage = ArrayList<Album>()
         albums.chunked(6).forEachIndexed { index, chunk ->
-            // Apple：专辑列表 + 6 并发专辑详情补全曲目。
-            val details = chunk.mapNotNull { album ->
-                runCatching { client.album(album.id.value) }.getOrNull()
-            }
+            // Apple：专辑列表 + 6 并发专辑详情补全曲目。原实现 `chunk.mapNotNull` 是串行
+            // 逐个请求，几百张专辑的曲库会串行阻塞数分钟；这里改为真正并发（awaitAll），
+            // 失败的单张详情跳过、不中断整批。
+            val details = coroutineScope {
+                chunk.map { album -> async { runCatching { client.album(album.id.value) }.getOrNull() } }
+                    .awaitAll()
+            }.filterNotNull()
             details.forEach { detail ->
                 val albumDomain = dtoToAlbum(detail, account.id)
                 albumPage.add(albumDomain)

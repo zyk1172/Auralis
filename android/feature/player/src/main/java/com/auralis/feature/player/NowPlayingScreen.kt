@@ -168,6 +168,17 @@ fun NowPlayingScreen(
         rememberPagerState(initialPage = PlayerTab.Player.ordinal) { PlayerTab.entries.size }
     val page = PlayerTab.entries[pagerState.currentPage]
     val navigationScope = rememberCoroutineScope()
+
+    // 内层返回：在歌词/队列页按 Back 先回到封面页，而不是直接关闭整个播放器。
+    // 后注册的 BackHandler 优先于 MobileShell 的外层 handler，因此只在本页内生效。
+    val reduceMotion = LocalReduceMotion.current
+    androidx.activity.compose.BackHandler(enabled = page != PlayerTab.Player) {
+        navigationScope.launch {
+            if (reduceMotion) pagerState.scrollToPage(PlayerTab.Player.ordinal)
+            else pagerState.animateScrollToPage(PlayerTab.Player.ordinal)
+        }
+    }
+
     var chromeHidden by remember { mutableStateOf(false) }
     var lyricsActivity by remember { mutableStateOf(0) }
     val lyricFollow = remember(track.globalId, page) { LyricsScrollFollowState() }
@@ -930,6 +941,11 @@ private fun PlaybackControlsArea(
                     ) {
                         DislikeIcon(
                             active = isDisliked,
+                            contentDescription =
+                                stringResource(
+                                    if (isDisliked) AuralisR.string.undislike
+                                    else AuralisR.string.dislike
+                                ),
                             tint = if (isDisliked) colors.accent else colors.secondaryText,
                         )
                     }
@@ -1310,11 +1326,11 @@ private fun PlayerTrackIdentity(track: Track) {
 }
 
 @Composable
-private fun DislikeIcon(active: Boolean, tint: Color) {
+private fun DislikeIcon(active: Boolean, contentDescription: String?, tint: Color) {
     Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         Icon(
             if (active) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-            contentDescription = null,
+            contentDescription = contentDescription,
             tint = tint,
             modifier = Modifier.size(22.dp),
         )
