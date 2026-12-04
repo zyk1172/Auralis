@@ -8,7 +8,14 @@ import com.auralis.core.data.db.AuralisDatabase
 import com.auralis.core.data.repository.RoomCatalogRepository
 import com.auralis.core.domain.ServerAccount
 import com.auralis.core.domain.ServerId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -154,12 +161,17 @@ class ProductionServerConnectorTest : RoomDbTest() {
                 override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
                     val path = request.path.orEmpty()
                     if ("getAlbum.view" in path) {
+                        if ("id=a1" in request.body.readUtf8()) {
+                            return okhttp3.mockwebserver.MockResponse().setBody(
+                                SubsonicJson.ok("album" to """{"id":"a1","name":"New album","songCount":1,"song":[{"id":"new-song","title":"New track","albumId":"a1"}]}"""),
+                            )
+                        }
                         attempts.incrementAndGet()
                         return okhttp3.mockwebserver.MockResponse().setResponseCode(503)
                     }
                     val json = when {
                         "getAlbumList2.view" in path -> SubsonicJson.ok(
-                            "albumList2" to """{"album":[{"id":"a1","name":"New album","songCount":1}]}""",
+                            "albumList2" to """{"album":[{"id":"a1","name":"New album","songCount":1},{"id":"a2","name":"Failed album","songCount":1}]}""",
                         )
                         "getArtists.view" in path -> SubsonicJson.artistsEmpty
                         else -> SubsonicJson.pingOk
@@ -172,6 +184,51 @@ class ProductionServerConnectorTest : RoomDbTest() {
             assertEquals(3, attempts.get())
             assertEquals(oldTrack, repo.track(oldTrack.globalId))
             assertEquals(oldAlbum, repo.album(oldAlbum.globalId))
+        } finally {
+            remote.shutdown()
+        }
+    }
+
+    @Test
+    fun `取消同步时立即取消网络请求并保留旧目录`() = runBlocking {
+        val remote = MockWebServer(); remote.start()
+        try {
+            remote.enqueueCatalog()
+            val conn = connector()
+            val connected = conn.connect("Srv", url(remote), null, "u", "pw", null)
+            assertTrue(connected is ConnectionOutcome.Success)
+            val sid = (connected as ConnectionOutcome.Success).serverId
+            val oldTrack = trackOf(sid, "old-song", "Existing track")
+            repo.commitCatalogSnapshot(sid, emptyList(), emptyList(), listOf(oldTrack), emptyList(), emptyList())
+            val requested = CountDownLatch(1)
+            remote.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                    val path = request.path.orEmpty()
+                    if ("getAlbum.view" in path) {
+                        requested.countDown()
+                        return okhttp3.mockwebserver.MockResponse()
+                            .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE)
+                    }
+                    val json = when {
+                        "getAlbumList2.view" in path -> SubsonicJson.ok(
+                            "albumList2" to """{"album":[{"id":"a1","name":"New album","songCount":1}]}""",
+                        )
+                        "getArtists.view" in path -> SubsonicJson.artistsEmpty
+                        else -> SubsonicJson.pingOk
+                    }
+                    return okhttp3.mockwebserver.MockResponse().setBody(json)
+                }
+            }
+            val account = repo.servers().single()
+            val pending = async { conn.resync(account) }
+            try {
+                assertTrue(withContext(Dispatchers.IO) { requested.await(5, TimeUnit.SECONDS) })
+                withTimeout(5_000) { pending.cancelAndJoin() }
+                assertTrue(pending.isCancelled)
+                assertEquals(oldTrack, repo.track(oldTrack.globalId))
+            } finally {
+                pending.cancelAndJoin()
+            }
         } finally {
             remote.shutdown()
         }

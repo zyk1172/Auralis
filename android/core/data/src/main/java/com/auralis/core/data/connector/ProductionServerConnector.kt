@@ -277,9 +277,8 @@ class ProductionServerConnector(
 
         // 先写新凭据再认证（Apple 顺序：storingCredential → authenticating）。
         _stage.value = ConnectionStage.StoringCredential
-        vault.store(credentialRef, secret)
-
         val selection = try {
+            vault.store(credentialRef, secret)
             selectEndpoint(candidate)
         } catch (e: CancellationException) {
             withContext(NonCancellable) { rollback(serverId, credentialRef, previousSecret, previousAccount) }
@@ -528,7 +527,8 @@ class ProductionServerConnector(
             } catch (e: Exception) {
                 val kind = (e as? OpenSubsonicException)?.kind
                 val retryable = kind == OpenSubsonicError.NetworkUnavailable ||
-                    kind == OpenSubsonicError.Unreachable || kind == OpenSubsonicError.TimedOut
+                    kind == OpenSubsonicError.Unreachable || kind == OpenSubsonicError.TimedOut ||
+                    (kind is OpenSubsonicError.Server && kind.code in setOf(408, 429))
                 if (attempt == 2 || !retryable) {
                     throw IllegalStateException("专辑同步失败（$id），已停止提交不完整目录", e)
                 }
@@ -544,9 +544,9 @@ class ProductionServerConnector(
         while (true) {
             val page = client.albums(offset = offset)
             result.addAll(page)
+            check(result.size <= MAX_SYNC_ALBUMS) { "专辑数量超过同步上限，已停止提交不完整目录" }
             if (page.size < OpenSubsonicClient.DEFAULT_ALBUM_PAGE_SIZE) break
             offset += page.size
-            check(result.size <= MAX_SYNC_ALBUMS) { "专辑数量超过同步上限，已停止提交不完整目录" }
         }
         return result
     }
