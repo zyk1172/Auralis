@@ -14,6 +14,10 @@ import com.auralis.core.domain.TrackId
 import com.auralis.core.opensubsonic.StreamQualityDecision.Companion.NO_BITRATE_LIMIT
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -121,9 +125,23 @@ class OpenSubsonicClient(
                 .newCall(request)
 
             val raw = try {
-                call.execute().use { response ->
-                    if (!response.isSuccessful) throw OpenSubsonicException(mapHttp(response.code))
-                    response.body?.string().orEmpty()
+                suspendCancellableCoroutine<String> { continuation ->
+                    continuation.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            continuation.resumeWith(Result.failure(e))
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            val result = runCatching {
+                                response.use {
+                                    if (!it.isSuccessful) throw OpenSubsonicException(mapHttp(it.code))
+                                    it.body?.string().orEmpty()
+                                }
+                            }
+                            continuation.resumeWith(result)
+                        }
+                    })
                 }
             } catch (e: OpenSubsonicException) {
                 throw e

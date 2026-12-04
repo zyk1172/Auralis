@@ -35,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -75,7 +77,14 @@ fun TvServerListScreen(
     val state = remember(graph) {
         ServerListState(context, scope, graph, onAdd, onEdit, onEnter)
     }
-    LaunchedEffect(graph) { state.load() }
+    val addFocus = remember { FocusRequester() }
+    LaunchedEffect(graph) {
+        state.load()
+        addFocus.requestFocus()
+    }
+    LaunchedEffect(state.switching) {
+        if (!state.switching) addFocus.requestFocus()
+    }
 
     Column(
         modifier = modifier
@@ -111,7 +120,7 @@ fun TvServerListScreen(
             )
             Button(
                 onClick = { state.add() },
-                modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp)),
+                modifier = Modifier.focusRequester(addFocus).tvFocusVisual(RoundedCornerShape(22.dp)),
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(AuralisSpacing.small))
@@ -119,8 +128,24 @@ fun TvServerListScreen(
             }
         }
         HorizontalDivider(color = colors.separator)
+        state.lastError?.let { error ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(error, color = colors.error, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = { state.load() },
+                    modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp)),
+                ) { Text(stringResource(AuralisR.string.retry)) }
+            }
+        }
 
         when {
+            state.switching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = colors.accent)
+            }
+            state.lastError != null && state.servers.isEmpty() -> Unit
             !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = colors.accent)
             }
@@ -187,7 +212,7 @@ fun TvServerListScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { state.confirmDelete() }) {
+                TextButton(onClick = { state.confirmDelete() }, modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp))) {
                     Text(
                         stringResource(AuralisR.string.delete),
                         color = colors.error,
@@ -196,7 +221,7 @@ fun TvServerListScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { state.dismissDelete() }) {
+                TextButton(onClick = { state.dismissDelete() }, modifier = Modifier.tvFocusVisual(RoundedCornerShape(22.dp))) {
                     Text(stringResource(AuralisR.string.cancel), color = colors.primaryText)
                 }
             },
@@ -218,11 +243,10 @@ private fun TvServerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .tvFocusableClick(shape = RoundedCornerShape(AuralisRadius.medium), onClick = onClick)
             .padding(start = 36.dp, top = AuralisSpacing.medium, bottom = AuralisSpacing.medium),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).tvFocusableClick(shape = RoundedCornerShape(AuralisRadius.medium), onClick = onClick).padding(AuralisSpacing.small)) {
             Text(
                 account.displayName,
                 style = MaterialTheme.typography.bodyLarge,

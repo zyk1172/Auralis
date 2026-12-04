@@ -107,7 +107,20 @@ fun ServerListScreen(
             },
         )
         HorizontalDivider(color = colors.separator)
+        state.lastError?.let { error ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(AuralisSpacing.medium),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(error, color = colors.error, modifier = Modifier.weight(1f))
+                TextButton(onClick = { state.load() }) { Text(stringResource(AuralisR.string.retry)) }
+            }
+        }
         when {
+            state.switching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = colors.accent)
+            }
+            state.lastError != null && state.servers.isEmpty() -> Unit
             !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = colors.accent)
             }

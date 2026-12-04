@@ -137,6 +137,46 @@ class ProductionServerConnectorTest : RoomDbTest() {
         }
     }
 
+    @Test
+    fun `专辑详情最终失败时保留已同步目录`() = runBlocking {
+        val remote = MockWebServer(); remote.start()
+        try {
+            remote.enqueueCatalog()
+            val conn = connector()
+            val connected = conn.connect("Srv", url(remote), null, "u", "pw", null)
+            assertTrue(connected is ConnectionOutcome.Success)
+            val sid = (connected as ConnectionOutcome.Success).serverId
+            val oldTrack = trackOf(sid, "old-song", "Existing track")
+            val oldAlbum = albumOf(sid, "old-album", "Existing album")
+            repo.commitCatalogSnapshot(sid, emptyList(), listOf(oldAlbum), listOf(oldTrack), emptyList(), emptyList())
+            val attempts = java.util.concurrent.atomic.AtomicInteger()
+            remote.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                    val path = request.path.orEmpty()
+                    if ("getAlbum.view" in path) {
+                        attempts.incrementAndGet()
+                        return okhttp3.mockwebserver.MockResponse().setResponseCode(503)
+                    }
+                    val json = when {
+                        "getAlbumList2.view" in path -> SubsonicJson.ok(
+                            "albumList2" to """{"album":[{"id":"a1","name":"New album","songCount":1}]}""",
+                        )
+                        "getArtists.view" in path -> SubsonicJson.artistsEmpty
+                        else -> SubsonicJson.pingOk
+                    }
+                    return okhttp3.mockwebserver.MockResponse().setBody(json)
+                }
+            }
+            val result = conn.resync(repo.servers().single())
+            assertTrue(result is ConnectionOutcome.Failed)
+            assertEquals(3, attempts.get())
+            assertEquals(oldTrack, repo.track(oldTrack.globalId))
+            assertEquals(oldAlbum, repo.album(oldAlbum.globalId))
+        } finally {
+            remote.shutdown()
+        }
+    }
+
     // ------------------------------------------------- 3) 认证失败不切外网
 
     @Test
