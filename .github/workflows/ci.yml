@@ -141,7 +141,9 @@ jobs:
         run: swift build --build-tests --jobs 2 --package-path Packages/AuralisCore
 
       - name: Run Swift package tests
-        timeout-minutes: 50
+        # The full suite previously built and ran in under 13 minutes. Bound execution
+        # separately so a stalled test can be reported without waiting for the job timeout.
+        timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
