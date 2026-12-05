@@ -307,7 +307,7 @@ public struct MacMusicShell: View {
         playerOverlayMounted = true
         DispatchQueue.main.async {
             withAnimation(
-                reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.34, bounce: 0.05)
+                reduceMotion ? .easeOut(duration: 0.14) : .smooth(duration: 0.34)
             ) {
                 playerOverlayVisible = true
             }

@@ -18,14 +18,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  unit-and-build:
-    name: Apple unit tests + builds
+  app-builds:
+    name: Apple app builds
     # Match the Xcode 27 toolchain used for local validation. The older
     # macos-15/Xcode 16.4 Swift frontend crashes while lowering AppShell.
     runs-on: xcode-27
-    # 这个 job 串行跑完整 Swift 包测试（冷构建 + 全部用例约 50 分钟）之后还要
-    # 做 4 次 xcodebuild，60 分钟会在最后几步被整体取消——之前的「47 分钟无输出
-    # 后 cancel」就是这个超时，不是测试挂死。留出构建余量。
     timeout-minutes: 90
     env:
       XCODEGEN_VERSION: "2.46.0"
@@ -79,9 +76,6 @@ jobs:
       - name: Localization catalog audit
         run: python3 Scripts/check_localization.py
 
-      - name: Swift 6 tests (AuralisCore)
-        run: swift test --jobs 1 --package-path Packages/AuralisCore
-
       - name: Build macOS app
         run: |
           xcodebuild \
@@ -133,6 +127,33 @@ jobs:
             -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+  swift-package-tests:
+    name: Swift package tests
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Swift package tests
+        timeout-minutes: 45
+        run: swift build --build-tests --jobs 2 --package-path Packages/AuralisCore
+
+      - name: Run Swift package tests
+        # The full suite previously built and ran in under 13 minutes. Bound execution
+        # separately so a stalled test can be reported without waiting for the job timeout.
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build parallelism is independent of test execution. Serialize this run
+          # so parallel suites cannot starve each other's async test fixtures.
+          swift test --skip-build --no-parallel --package-path Packages/AuralisCore 2>&1 | tee "$RUNNER_TEMP/auralis-swift-tests.log"
+
+      - name: Report Swift test failures
+        if: failure() || cancelled()
+        run: python3 Scripts/report_apple_test_failures.py "$RUNNER_TEMP/auralis-swift-tests.log"
 
   ios-ui-smoke:
     name: iOS interaction tests
@@ -194,7 +215,7 @@ jobs:
               -resultBundlePath "${output_log%.log}.xcresult" \
               CODE_SIGNING_ALLOWED=NO \
               -only-testing:AuralisUITests \
-              test | tee "$output_log"
+              test 2>&1 | tee "$output_log"
           }
           if ! run_ui_tests "$test_log"; then
             if ! grep -Eq 'Timed out waiting for AX loaded notification|Failed to initialize for UI testing|Failure collecting diagnostics from simulator' "$test_log"; then
@@ -211,6 +232,13 @@ jobs:
             echo "::error::AuralisUITests did not report an executed passing test run."
             exit 1
           fi
+
+      - name: Report iOS test failures
+        if: failure() || cancelled()
+        run: |
+          python3 Scripts/report_apple_test_failures.py \
+            "$RUNNER_TEMP/auralis-ui-smoke.log" "$RUNNER_TEMP/auralis-ui-smoke-retry.log"
+
       - name: Export UI rendering evidence
         if: always()
         shell: bash
@@ -268,16 +296,17 @@ jobs:
     # Preserve the existing required check while running independent iOS UI work in parallel.
     name: Unit tests + builds
     if: always()
-    needs: [unit-and-build, ios-ui-smoke, macOS-av-integration]
+    needs: [app-builds, swift-package-tests, ios-ui-smoke, macOS-av-integration]
     runs-on: ubuntu-latest
     steps:
       - name: Require all Apple checks
         env:
-          BUILD_RESULT: ${{ needs.unit-and-build.result }}
+          BUILD_RESULT: ${{ needs.app-builds.result }}
+          SWIFT_TEST_RESULT: ${{ needs.swift-package-tests.result }}
           UI_RESULT: ${{ needs.ios-ui-smoke.result }}
           AV_RESULT: ${{ needs.macOS-av-integration.result }}
         run: |
-          if [ "$BUILD_RESULT" != success ] || [ "$UI_RESULT" != success ] || [ "$AV_RESULT" != success ]; then
-            echo "::error::Apple builds, iOS interaction tests, and AV playback tests must all pass."
+          if [ "$BUILD_RESULT" != success ] || [ "$SWIFT_TEST_RESULT" != success ] || [ "$UI_RESULT" != success ] || [ "$AV_RESULT" != success ]; then
+            echo "::error::Apple checks must all pass (builds=$BUILD_RESULT, Swift tests=$SWIFT_TEST_RESULT, iOS UI=$UI_RESULT, AV playback=$AV_RESULT)."
             exit 1
           fi

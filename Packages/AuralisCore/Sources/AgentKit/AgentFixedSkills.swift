@@ -325,10 +325,19 @@ final class QueueReplacePlaybackSkillRuntime: AgentStatefulSkillRuntime, @unchec
         if isCompleted {
             return .accept
         }
+        // 模型/Provider 反复无法推进候选提交时，不能无限重试：耗尽重试预算后
+        // 以明确失败收尾，避免普通 Agent 循环在 Provider 脚本耗尽时死循环
+        //（legacyPermissive 的 convergence 计数只做诊断，不再强制终止）。
+        guard repairAttempts < Self.maxRepairAttempts else {
+            return .fail("多次尝试仍未取得最终候选歌曲，本次任务未完成。")
+        }
         return .continueTask(
             "当前任务需要候选歌曲。请使用音乐库搜索/推荐工具找到用户想要的歌曲，然后调用 result_present_tracks(trackIDs=[真正最终选择的歌曲]) 提交；不要自己直接修改播放队列。"
         )
     }
+
+    /// 候选提交的兜底重试上限：超过后视为任务无法完成，避免死循环。
+    private static let maxRepairAttempts = 3
 
     public func markCheckpoint(stoppedReason: String?) {
         _ = stoppedReason
@@ -710,10 +719,17 @@ final class PlaylistBuildSkillRuntime: AgentStatefulSkillRuntime, @unchecked Sen
         if isCompleted {
             return .accept
         }
+        // 与队列替换 Skill 一致：Provider 脚本耗尽时不能无限重试，耗尽预算后明确失败。
+        guard repairAttempts < Self.maxRepairAttempts else {
+            return .fail("多次尝试仍未取得最终候选歌曲，本次任务未完成。")
+        }
         return .continueTask(
             "当前任务需要候选歌曲。请使用音乐库搜索/推荐工具找到用户想要的歌曲，然后调用 result_present_tracks(trackIDs=[真正最终选择的歌曲]) 提交；不要自己直接创建或修改歌单。"
         )
     }
+
+    /// 候选提交的兜底重试上限：超过后视为任务无法完成，避免死循环。
+    private static let maxRepairAttempts = 3
 
     public func markCheckpoint(stoppedReason: String?) {
         _ = stoppedReason

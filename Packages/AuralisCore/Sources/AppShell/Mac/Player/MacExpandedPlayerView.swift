@@ -550,7 +550,7 @@ private struct MacExpandedPlaybackColumn: View {
                 isPlaying ? 1 : MacUIVisualTokens.ExpandedPlayer.pausedArtworkScale,
                 anchor: .center
             )
-            .animation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.08), value: isPlaying)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.30), value: isPlaying)
             .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
             .accessibilityLabel(String(localized: "\(track.albumTitle) 封面", bundle: .module))
 

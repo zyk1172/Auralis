@@ -279,19 +279,22 @@ final class AuralisMusicHapticsUITests: XCTestCase {
             button.tap()
             let scroll = app.scrollViews["auralis.nowPlaying.lyricsScroll"].firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 10))
-            scroll.swipeUp(velocity: velocity)
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: 0)
             let coasted = waitUntil(timeout: 20) {
                 ((scroll.value as? String) ?? "").hasPrefix("coast:")
             }
             XCTAssertTrue(coasted, "A flick must coast natively; actual: \(String(describing: scroll.value))")
             let value = try XCTUnwrap(scroll.value as? String)
-            return try XCTUnwrap(Double(value.replacingOccurrences(of: "coast:", with: "")))
+            return try XCTUnwrap(Double(value.dropFirst("coast:".count)))
         }
-        let slow = try coast(velocity: .slow)
-        let fast = try coast(velocity: .fast)
-        XCTAssertGreaterThan(fast, slow + 30, "Native coasting must depend on flick velocity: slow=\(slow), fast=\(fast)")
-        print("Native lyrics coasting: slow=\(slow)pt, fast=\(fast)pt")
-        let evidence = XCTAttachment(string: "Native lyrics coasting: slow=\(slow)pt, fast=\(fast)pt")
+        let slow = try coast(velocity: XCUIGestureVelocity(rawValue: 250))
+        let fast = try coast(velocity: XCUIGestureVelocity(rawValue: 2_400))
+        let sample = "slow=\(slow)pt, fast=\(fast)pt"
+        XCTAssertGreaterThan(fast, slow + 30, "Native coasting must depend on flick velocity: \(sample)")
+        print("Native lyrics coasting: \(sample)")
+        let evidence = XCTAttachment(string: "Native lyrics coasting: \(sample)")
         evidence.lifetime = .keepAlways
         add(evidence)
     }

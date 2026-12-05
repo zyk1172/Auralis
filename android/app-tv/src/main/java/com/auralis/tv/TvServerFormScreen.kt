@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.auralis.core.data.graph.AuralisGraph
+import com.auralis.core.designsystem.AuralisMotionSpec
 import com.auralis.core.designsystem.LocalAuralisTheme
 import com.auralis.core.designsystem.LocalReduceMotion
 import com.auralis.core.designsystem.R as AuralisR
@@ -320,7 +321,7 @@ private fun TvServerField(
     val inputFocus = remember { FocusRequester() }
     val scale by animateFloatAsState(
         targetValue = if (editing) 1.018f else 1f,
-        animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(120),
+        animationSpec = AuralisMotionSpec.micro(reduceMotion),
         label = "tv-server-field-edit",
     )
     val shape = RoundedCornerShape(18.dp)

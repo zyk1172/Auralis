@@ -58,11 +58,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.auralis.core.designsystem.AnimatedIcon
 import com.auralis.core.designsystem.AuralisChrome
 import com.auralis.core.designsystem.AuralisChromeSurfaceRole
 import com.auralis.core.designsystem.AuralisRadius
 import com.auralis.core.designsystem.AuralisSpacing
 import com.auralis.core.designsystem.LocalAuralisTheme
+import com.auralis.core.designsystem.LocalReduceMotion
 import com.auralis.core.designsystem.R as AuralisR
 import com.auralis.core.designsystem.auralisChromeSurface
 
@@ -82,8 +84,10 @@ fun AssistantScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalAuralisTheme.current.colors
+    val reduceMotion = LocalReduceMotion.current
 
     val aiStatus by coordinator.aiStatus.collectAsState()
+    val activeSessionId by coordinator.activeSessionId.collectAsState()
     val activeMessages by coordinator.activeMessages.collectAsState()
     val run by coordinator.run.collectAsState()
     val lastError by coordinator.lastError.collectAsState()
@@ -123,12 +127,16 @@ fun AssistantScreen(
         }
     }
 
+    val visibleLiveItems = remember(run.liveItems) {
+        run.liveItems.filterNot { it is AssistantLiveItem.Reasoning }
+    }
     val scrollTarget = activeMessages.size +
-        (if (run.isRunning) run.liveItems.size + 1 else 0) +
+        (if (run.isRunning) visibleLiveItems.size + 1 else 0) +
         (if (lastError != null) 1 else 0)
-    LaunchedEffect(scrollTarget) {
+    LaunchedEffect(scrollTarget, reduceMotion) {
         if (scrollTarget > 0 && isFollowingOutput) {
-            runCatching { listState.animateScrollToItem(scrollTarget - 1) }
+            if (reduceMotion) listState.scrollToItem(scrollTarget - 1)
+            else listState.animateScrollToItem(scrollTarget - 1)
         }
     }
 
@@ -241,7 +249,10 @@ fun AssistantScreen(
                     bottom = AuralisSpacing.small + AuralisChrome.dockSpacing + AuralisChrome.dockHeight,
                 ),
             ) {
-                items(activeMessages.size) { index ->
+                items(
+                    count = activeMessages.size,
+                    key = { index -> "message:$activeSessionId:$index:${activeMessages[index].createdAtMillis}" },
+                ) { index ->
                     val message = activeMessages[index]
                     when (message.role) {
                         StoredAssistantMessage.Role.User -> UserBubble(message.text)
@@ -249,9 +260,15 @@ fun AssistantScreen(
                     }
                 }
                 if (run.isRunning) {
-                    item(key = "running-status") { RunningStatusRow(run.phase, run.detail) }
-                    items(run.liveItems.size) { index ->
-                        when (val item = run.liveItems[index]) {
+                    item(key = "running-status:${run.runId}") { RunningStatusRow(run.phase, run.detail) }
+                    items(
+                        count = visibleLiveItems.size,
+                        key = { index ->
+                            val kind = if (visibleLiveItems[index] is AssistantLiveItem.PartialText) "partial" else "tool"
+                            "$kind:${run.runId}:$index"
+                        },
+                    ) { index ->
+                        when (val item = visibleLiveItems[index]) {
                             is AssistantLiveItem.ToolStatus -> ToolStatusRow(item)
                             // 流式半成品：增量渲染（不落盘，收敛后被定稿替换）。
                             is AssistantLiveItem.PartialText -> StreamingTextBubble(item.text)
@@ -416,11 +433,10 @@ private fun AssistantInputDock(
                 .size(44.dp)
                 .assistantTvFocus(CircleShape, enabled = if (isRunning) true else canSend),
         ) {
-            Icon(
+            AnimatedIcon(
                 imageVector = if (isRunning) Icons.Filled.Stop else Icons.AutoMirrored.Filled.Send,
                 contentDescription = stringResource(if (isRunning) R.string.assistant_stop else R.string.assistant_send),
                 tint = if (isRunning) colors.error else if (canSend) colors.accent else colors.secondaryText.copy(alpha = 0.4f),
-                modifier = Modifier.size(24.dp),
             )
         }
     }
