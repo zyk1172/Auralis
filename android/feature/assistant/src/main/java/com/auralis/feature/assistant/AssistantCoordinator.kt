@@ -212,7 +212,7 @@ class AssistantCoordinator(
         val selectedSession = _activeSessionId.value
         currentRunId = runId
         _lastError.value = null
-        _run.value = AssistantRunPresentation(running = true)
+        _run.value = AssistantRunPresentation(running = true, runId = runId)
         runJob = scope.launch {
             runSend(text, runId, if (newSession) null else selectedSession)
         }

@@ -2,8 +2,6 @@
 package com.auralis.feature.player
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,6 +27,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import com.auralis.core.designsystem.AuralisMotionSpec
 import com.auralis.core.designsystem.LocalReduceMotion
 import kotlin.math.max
 
@@ -62,7 +61,7 @@ internal fun AuralisThinSlider(
     val fraction = if (dragging) dragValue else value.coerceIn(0f, 1f)
     val thumbSize by animateDpAsState(
         targetValue = if (dragging) 16.dp else 9.dp,
-        animationSpec = if (reduceMotion) snap() else tween(120),
+        animationSpec = AuralisMotionSpec.micro(reduceMotion),
         label = "auralis-thin-slider-thumb",
     )
 

@@ -75,6 +75,7 @@ data class AssistantRunPresentation(
     val phase: AssistantRunPhase = AssistantRunPhase.Connecting,
     val liveItems: List<AssistantLiveItem> = emptyList(),
     val detail: String? = null,
+    val runId: String? = null,
 ) {
     val isRunning: Boolean get() = running
 }

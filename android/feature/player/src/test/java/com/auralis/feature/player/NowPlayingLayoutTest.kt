@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,14 +21,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import com.auralis.core.designsystem.AnimatedIcon
 import com.auralis.core.designsystem.AuralisTheme
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -41,6 +48,30 @@ import kotlinx.coroutines.launch
 @LooperMode(LooperMode.Mode.PAUSED)
 class NowPlayingLayoutTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun `play pause crossfade exposes one current accessibility label`() {
+        val playing = mutableStateOf(false)
+        compose.setContent {
+            AuralisTheme(reduceMotion = false) {
+                IconButton(onClick = { playing.value = true }, modifier = Modifier.testTag("transport")) {
+                    AnimatedIcon(
+                        imageVector = if (playing.value) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playing.value) "Pause" else "Play",
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithContentDescription("Play", useUnmergedTree = true).assertCountEquals(1)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("transport").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+
+        compose.onAllNodesWithContentDescription("Pause", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithContentDescription("Play", useUnmergedTree = true).assertCountEquals(0)
+    }
 
     @Test
     @Config(qualifiers = "w390dp-h844dp-port")

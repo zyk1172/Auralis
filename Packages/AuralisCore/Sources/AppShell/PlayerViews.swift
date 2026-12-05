@@ -1008,7 +1008,15 @@ struct NowPlayingView: View {
                     x: 0,
                     y: 2
                 )
-                .accessibilityIdentifier("auralis.nowPlaying.artwork")
+                .accessibilityRepresentation {
+                    // Expose the square cover, excluding the placeholder's offset decoration.
+                    Rectangle()
+                        .frame(width: side, height: side)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(String(localized: "专辑封面，\(model.currentTrack.albumTitle)", bundle: .module))
+                        .accessibilityAddTraits(.isImage)
+                        .accessibilityIdentifier("auralis.nowPlaying.artwork")
+                }
             }
             // Apple Music：播放时封面舒展，暂停时明显缩小；scaleEffect 不改布局尺寸，
             // 因此下面歌曲信息不会跟着上下跳动。
