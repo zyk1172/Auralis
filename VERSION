@@ -6,5 +6,5 @@
 #
 # 修改本文件后运行 `python3 Scripts/version.py sync` 同步 project.yml，
 # 再用 `python3 Scripts/version.py check` 校验各平台一致。
-MARKETING_VERSION=1.1.1
-BUILD_NUMBER=5
+MARKETING_VERSION=1.1.2
+BUILD_NUMBER=6
