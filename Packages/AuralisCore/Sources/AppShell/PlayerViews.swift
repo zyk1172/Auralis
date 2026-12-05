@@ -479,7 +479,7 @@ struct NowPlayingView: View {
     private let recordsLyricsChromeSmoke = CommandLine.arguments.contains("-auralis-ui-smoke-lyrics-chrome-immediate")
     @State private var lyricsChromeHidDuringDrag = false
     @State private var lyricsChromeShowedDuringDrag = false
-    @State private var lyricsMomentumReleaseOffset: CGFloat?
+    @State private var lyricsMomentumRelease: (offset: CGFloat, speed: CGFloat)?
     @State private var lyricsMomentumResult = "waiting"
     @State private var lyricsScrollSmokeOffset: CGFloat?
     @State private var lyricsScrollSmokeResult = "waiting"
@@ -1521,17 +1521,23 @@ struct NowPlayingView: View {
         lyricsChromeScrollInteraction.end()
     }
 
-    private func handleLyricsScrollPhase(_ phase: ScrollPhase, offset: CGFloat, viewportHeight: CGFloat) {
 #if DEBUG
-        if recordsLyricsMomentumSmoke {
-            if phase == .tracking { lyricsMomentumReleaseOffset = nil; lyricsMomentumResult = "waiting" }
-            if phase == .decelerating { lyricsMomentumReleaseOffset = offset }
-            if phase == .idle, lyricDragStartOffset != nil {
-                lyricsMomentumResult = String(format: "coast:%.2f", abs(offset - (lyricsMomentumReleaseOffset ?? offset)))
-                lyricsMomentumReleaseOffset = nil
-            }
+    private func recordLyricsMomentum(_ phase: ScrollPhase, offset: CGFloat, velocity: CGVector?) {
+        guard recordsLyricsMomentumSmoke else { return }
+        if phase == .tracking {
+            lyricsMomentumRelease = nil
+            lyricsMomentumResult = "waiting"
+        } else if phase == .decelerating {
+            lyricsMomentumRelease = (offset, abs(velocity?.dy ?? 0))
+        } else if phase == .idle, lyricDragStartOffset != nil {
+            let distance = abs(offset - (lyricsMomentumRelease?.offset ?? offset))
+            lyricsMomentumResult = String(format: "coast:%.2f:%.2f", distance, lyricsMomentumRelease?.speed ?? 0)
+            lyricsMomentumRelease = nil
         }
+    }
 #endif
+
+    private func handleLyricsScrollPhase(_ phase: ScrollPhase, offset: CGFloat, viewportHeight: CGFloat) {
         if phase == .tracking || (phase == .interacting && lyricDragStartOffset == nil) {
             lyricDragStartOffset = offset
         }
@@ -1762,7 +1768,11 @@ struct NowPlayingView: View {
                 handleLyricsScrollGeometry(old, new)
             }
             .onScrollPhaseChange { _, phase, context in
-                handleLyricsScrollPhase(phase, offset: context.geometry.contentOffset.y, viewportHeight: context.geometry.containerSize.height)
+                let offset = context.geometry.contentOffset.y
+#if DEBUG
+                recordLyricsMomentum(phase, offset: offset, velocity: context.velocity)
+#endif
+                handleLyricsScrollPhase(phase, offset: offset, viewportHeight: context.geometry.containerSize.height)
             }
             .onChange(of: activeIndex) { _, _ in
                 scrollToCurrentLyric(animated: true)
