@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.2 — 2026-12-06
+
+维护版本。App 版本 `1.1.2 (6)`。本次主要收束两个已合并的修复分支：Android 手机 / TV 端
+测试暴露的问题，以及动效 Token 统一与 UI 打磨。
+
+### Fixed
+
+- **AI 助手候选提交可死循环**：队列替换与歌单创建两个固定技能在 Provider 脚本耗尽、
+  无法推进候选歌曲提交时会无限重试。现在候选兜底重试设上限（3 次），耗尽后以明确失败
+  收尾，不再卡死普通 Agent 循环。
+- **VoiceOver 读不到正在播放封面**：Now Playing 封面改用 `accessibilityRepresentation`
+  暴露真实方形封面（排除占位装饰），并标注为图片元素，读屏可正确播报专辑封面。
+- **Android 同步失败清空本地目录**：服务器同步失败时保留既有本地目录，不再因一次失败
+  覆盖丢失；服务器导航逻辑加固。
+- **动效可及性**：动效统一改用 `.smooth`，并在「减少动态效果」开启时正确停用，
+  播放页分页、展开播放器等过渡遵循无障碍设置。
+
+### Changed
+
+- **统一动效 Token**：macOS / iOS 的图标过渡、助手动效与播放页分页动画统一到
+  `AuralisMotionSpec` / `AuralisTokens`（Android 侧同步），spring → smooth 过渡更平滑。
+- **AI 助手流式气泡布局**：流式回答的气泡排版修正，长回答不再挤压溢出。
+- **测试确定性**：Apple UI 采样与 Swift 测试调度改为确定性执行；歌词 coasting 断言改为
+  实测滚动距离；测试隔离执行并正确暴露 CI 失败。
+
+### 发布产物
+
+macOS 未签名 DMG、Android 手机 / TV APK 挂在 GitHub Release 上；iOS / iPadOS 经
+App Store Connect API 上传，不作为 Release 附件分发。文件名与校验值见该 Release 的说明与
+`SHA256SUMS.txt`（命名规则见 `Docs/Release.md`）。
+
 ## 1.1.1 — 2026-12-01
 
 维护版本。App 版本 `1.1.1 (5)`，版本号统一由仓库根目录 `VERSION` 派生
