@@ -12,7 +12,7 @@ FAILURE = re.compile(
     r"Failed to initialize for UI testing|Failure collecting diagnostics from simulator"
 )
 PROGRESS = re.compile(r"Test Case .+ started\.|Test .+ started\.|Executed [0-9]+ tests?")
-SWIFT_TEST_EVENT = re.compile(r"[◇✔✘↷] Test (.+?) (started\.|(?:passed|failed) after |skipped)")
+SWIFT_TEST_EVENT = re.compile(r"^[◇✔✘↷] Test (?!case )(.+?) (started\.|(?:passed|failed) after |skipped)")
 
 
 def main(paths: list[str]) -> None:
@@ -25,13 +25,18 @@ def main(paths: list[str]) -> None:
     details = [line for line in lines if FAILURE.search(line)]
     if not details:
         unfinished = {}
+        started = completed = 0
         for line in lines:
             if event := SWIFT_TEST_EVENT.search(line):
                 name, status = event.groups()
                 if status == "started.":
                     unfinished[name] = line
+                    started += 1
                 else:
                     unfinished.pop(name, None)
+                    completed += 1
+        if started:
+            print(f"::notice title=Apple test log::Swift Testing: {started} tests started, {completed} finished.")
         details = list(unfinished.values()) or [line for line in lines if PROGRESS.search(line)]
 
     for line in details[-8:]:

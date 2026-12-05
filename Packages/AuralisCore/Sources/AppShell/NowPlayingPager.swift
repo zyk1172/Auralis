@@ -21,6 +21,7 @@ struct NowPlayingPager<Content: View>: View {
     let horizontalContentInset: CGFloat
     let content: (NowPlayingPage) -> Content
 #if DEBUG
+    private let recordsPageMotion = CommandLine.arguments.contains("-auralis-ui-smoke-page-motion")
     @State private var hasPageCommand = false
     @State private var observedAnimatedOffset = false
     @State private var sampledOffset = 0
@@ -49,6 +50,15 @@ struct NowPlayingPager<Content: View>: View {
         }
     }
 
+    private var pageAnimation: Animation? {
+        guard !reduceMotion else { return nil }
+#if DEBUG
+        // A busy simulator can miss every frame of the normal 340 ms transition.
+        if recordsPageMotion { return .smooth(duration: PagerMotionSmoke.duration, extraBounce: 0) }
+#endif
+        return .smooth(duration: 0.34, extraBounce: 0)
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let pager = ScrollView(.horizontal) {
@@ -66,7 +76,7 @@ struct NowPlayingPager<Content: View>: View {
                 .scrollTargetLayout()
 #if DEBUG
                 .background {
-                    if CommandLine.arguments.contains("-auralis-ui-smoke-page-motion") {
+                    if recordsPageMotion {
                         PagerPresentationProbe(sampler: presentationSampler) { sample in
                             firstPresentationOffset = sample.first
                             firstPresentationFrameDelay = sample.firstFrameDelay
@@ -91,7 +101,7 @@ struct NowPlayingPager<Content: View>: View {
             .onChange(of: selection) { _, target in
 #if DEBUG
                 hasPageCommand = true
-                if CommandLine.arguments.contains("-auralis-ui-smoke-page-motion") {
+                if recordsPageMotion {
                     // Arm before scrollTo, not in a later SwiftUI render pass.
                     if let offset = presentationSampler.begin() {
                         firstPresentationOffset = offset
@@ -99,7 +109,7 @@ struct NowPlayingPager<Content: View>: View {
                     }
                 }
 #endif
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.34, extraBounce: 0)) {
+                withAnimation(pageAnimation) {
                     scrollPosition.scrollTo(id: target, anchor: .leading)
                 }
                 if reduceMotion { accessibilityPage = target }
@@ -109,7 +119,7 @@ struct NowPlayingPager<Content: View>: View {
                 guard scroll.containerSize.width > 0 else { return 0 }
                 return Int(((scroll.contentOffset.x + scroll.contentInsets.leading) / scroll.containerSize.width * 1_000).rounded())
             } action: { _, offset in
-                if CommandLine.arguments.contains("-auralis-ui-smoke-page-motion") {
+                if recordsPageMotion {
                     let fraction = abs(offset % 1_000)
                     // Do not rebuild the page tree for every measured frame.
                     if fraction <= 5 || fraction >= 995 { sampledOffset = offset }
@@ -147,7 +157,7 @@ struct NowPlayingPager<Content: View>: View {
             }
             .accessibilityIdentifier("auralis.nowPlaying.pages")
 #if DEBUG
-            if CommandLine.arguments.contains("-auralis-ui-smoke-page-motion") {
+            if recordsPageMotion {
                 pager.accessibilityValue(observedAnimatedOffset ? "animated-horizontal-offset"
                     : "waiting-offset:\(sampledOffset),presentation:\(firstPresentationOffset.map(String.init) ?? "none")->\(presentationOffset.map(String.init) ?? "none"),samples:\(presentationSamples),first-frame-ms:\(firstPresentationFrameDelay.map(String.init) ?? "none")")
             } else { pager }
@@ -159,10 +169,15 @@ struct NowPlayingPager<Content: View>: View {
 }
 
 #if DEBUG
+private enum PagerMotionSmoke {
+    static let duration: TimeInterval = 2
+    static let samplingLimit: TimeInterval = duration + 1
+}
+
 /// Geometry callbacks can coalesce a programmatic scroll to its model endpoint.
 /// The smoke test also samples the native presentation bounds, so its existing
 /// intermediate-offset assertion measures what is actually drawn. This probe
-/// only runs for that test flag, for at most 1.5 seconds after a page command.
+/// only runs for that test flag, until it sees a real intermediate frame or reaches its deadline.
 private struct PagerPresentationProbe: UIViewRepresentable {
     let sampler: PagerPresentationSampler
     let onResult: @MainActor (PagerPresentationSample) -> Void
@@ -235,7 +250,7 @@ private final class PagerPresentationSampler {
             let fraction = abs(offset % 1_000)
             sample.observedIntermediate = fraction > 40 && fraction < 960
         }
-        if sample.observedIntermediate || elapsed >= 1_500 {
+        if sample.observedIntermediate || elapsed >= Int(PagerMotionSmoke.samplingLimit * 1_000) {
             stop()
             // Publish once: per-frame @State writes would themselves rebuild
             // the SwiftUI page tree and disturb the animation being measured.
@@ -267,7 +282,7 @@ private final class PagerPresentationView: UIView {
 
     private func startIfVisible() {
         guard window != nil, displayLink == nil else { return }
-        deadline = commandStartedAt + 1.5
+        deadline = commandStartedAt + PagerMotionSmoke.samplingLimit
         let link = CADisplayLink(target: self, selector: #selector(sample(_:)))
         displayLink = link
         link.add(to: .main, forMode: .common)

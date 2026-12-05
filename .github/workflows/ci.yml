@@ -143,11 +143,13 @@ jobs:
       - name: Run Swift package tests
         # The full suite previously built and ran in under 13 minutes. Bound execution
         # separately so a stalled test can be reported without waiting for the job timeout.
-        timeout-minutes: 20
+        timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
-          swift test --skip-build --package-path Packages/AuralisCore 2>&1 | tee "$RUNNER_TEMP/auralis-swift-tests.log"
+          # Build parallelism is independent of test execution. Serialize this run
+          # so parallel suites cannot starve each other's async test fixtures.
+          swift test --skip-build --no-parallel --package-path Packages/AuralisCore 2>&1 | tee "$RUNNER_TEMP/auralis-swift-tests.log"
 
       - name: Report Swift test failures
         if: failure() || cancelled()
