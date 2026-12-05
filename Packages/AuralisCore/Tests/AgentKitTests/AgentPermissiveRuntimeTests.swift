@@ -155,6 +155,10 @@ private final class PermissiveSystemService: AgentSystemService, @unchecked Send
     var slowListServers = false
     /// 置为 true 时 testServerConnection 会睡眠（用于超时/取消路径）。
     var slowTestConnection = false
+    /// 置为 true 时 recommendByMood 会无视任务取消睡眠（用于验证取消穿透）。
+    var nonCooperativeRecommendByMood = false
+    /// 非协作 recommendByMood 已进入执行（供测试确定性等待取消时机）。
+    let recommendStarted = InvocationGate()
     func testServerConnection() async -> AgentConnectionTestResult {
         if slowTestConnection {
             try? await Task.sleep(for: .seconds(10))
@@ -162,7 +166,12 @@ private final class PermissiveSystemService: AgentSystemService, @unchecked Send
         return AgentConnectionTestResult(success: true, latencyMs: 1, serverType: "navidrome", serverVersion: "0.54")
     }
     func recommendByMood(_ mood: String, limit: Int) async -> AgentRecommendationResult {
-        AgentRecommendationResult(mood: mood, tracks: recommendationTracks)
+        if nonCooperativeRecommendByMood {
+            await recommendStarted.signal()
+            let sleeper = Task.detached { try? await Task.sleep(for: .seconds(2)) }
+            await sleeper.value
+        }
+        return AgentRecommendationResult(mood: mood, tracks: recommendationTracks)
     }
     func recommendByConstraints(_ constraints: AgentRecommendationConstraints) async -> AgentRecommendationResult {
         AgentRecommendationResult(mood: "组合约束", tracks: recommendationTracks)
@@ -1477,28 +1486,40 @@ struct AgentPermissiveRuntimeTests {
         try await seedPerm(store, tracks)
         let bridge = PermissiveBridge()
         let system = PermissiveSystemService()
-        bridge.slowTestConnection = true
+        // 用非协作推荐工具制造取消窗口：`recommend_by_mood` 在推荐语义
+        // （musicDiscovery）下会与 `library_select_tracks` 同时加载，且无视
+        // 任务取消，保证取消时机确定。取消发生在候选收集之后、推荐执行期间。
+        system.nonCooperativeRecommendByMood = true
         let collector = PermissiveCollector()
         let provider = PermissiveScriptedProvider(actionBatches: [
             #"ACTION: {"tool":"library_select_tracks","args":{"limit":"40"}}"#,
-            #"ACTION: {"tool":"server_test_connection","args":{"serverID":"test-server"}}"#,
+            #"ACTION: {"tool":"recommend_by_mood","args":{"mood":"通勤","limit":"10"}}"#,
         ])
         let task = Task {
             await AgentRunner.run(
-                userText: "搜索 40 首候选",
+                userText: "给我推荐一些适合通勤的歌",
                 provider: provider,
                 model: "scripted-model",
                 bridge: bridge,
                 catalog: store,
                 context: .init(serverID: "test-server", currentTrackTitle: nil, queueCount: 0),
                 systemService: system,
-                intent: .conversation,
+                intent: .musicDiscovery,
                 toolTimeout: 30,
                 confirm: { _ in true },
                 emit: { await collector.record($0) }
             )
         }
-        try await Task.sleep(for: .milliseconds(200))
+        // 确定性等待：非协作推荐工具真正进入执行后再取消，消除固定 sleep 对
+        // 调度时序的依赖（与 TEST25b 的非协作 server_test_connection 一致）。
+        let signalDeadline = Date().addingTimeInterval(15)
+        while !(await system.recommendStarted.isSignaled()), Date() < signalDeadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        guard await system.recommendStarted.isSignaled() else {
+            Issue.record("非协作推荐工具未在启动窗口内进入执行")
+            return
+        }
         task.cancel()
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { await task.value }
