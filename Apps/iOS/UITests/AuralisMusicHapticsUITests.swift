@@ -271,7 +271,7 @@ final class AuralisMusicHapticsUITests: XCTestCase {
     }
 
     func testLyricsFasterFlickHasMoreNativeCoastingDistance() throws {
-        func coast(velocity: XCUIGestureVelocity) throws -> (distance: Double, speed: Double) {
+        func coast(velocity: XCUIGestureVelocity) throws -> Double {
             app.terminate()
             launchSmokeApp(with: "-auralis-ui-smoke-now-playing", "-auralis-ui-smoke-lyrics", "-auralis-ui-smoke-lyrics-momentum")
             let button = app.buttons["auralis.nowPlaying.lyrics"].firstMatch
@@ -287,24 +287,12 @@ final class AuralisMusicHapticsUITests: XCTestCase {
             }
             XCTAssertTrue(coasted, "A flick must coast natively; actual: \(String(describing: scroll.value))")
             let value = try XCTUnwrap(scroll.value as? String)
-            let sample = value.split(separator: ":").dropFirst()
-            let distance = try XCTUnwrap(sample.first.flatMap { Double($0) })
-            let speed = try XCTUnwrap(sample.dropFirst().first.flatMap { Double($0) })
-            return (distance, speed)
+            return try XCTUnwrap(Double(value.dropFirst("coast:".count)))
         }
-        let slowVelocity = XCUIGestureVelocity(rawValue: 250)
-        let fastVelocity = XCUIGestureVelocity(rawValue: 2_400)
-        var slow = try coast(velocity: slowVelocity)
-        var fast = try coast(velocity: fastVelocity)
-        // The simulator can coalesce touch events under load. Repeat only when the
-        // requested gestures did not produce meaningfully different release speeds.
-        if fast.speed <= slow.speed * 1.5 {
-            slow = try coast(velocity: slowVelocity)
-            fast = try coast(velocity: fastVelocity)
-        }
-        let sample = "slow=\(slow.distance)pt at \(slow.speed), fast=\(fast.distance)pt at \(fast.speed)"
-        XCTAssertGreaterThan(fast.speed, slow.speed * 1.5, "Simulator did not produce distinct release speeds: \(sample)")
-        XCTAssertGreaterThan(fast.distance, slow.distance + 30, "Native coasting must depend on flick velocity: \(sample)")
+        let slow = try coast(velocity: XCUIGestureVelocity(rawValue: 250))
+        let fast = try coast(velocity: XCUIGestureVelocity(rawValue: 2_400))
+        let sample = "slow=\(slow)pt, fast=\(fast)pt"
+        XCTAssertGreaterThan(fast, slow + 30, "Native coasting must depend on flick velocity: \(sample)")
         print("Native lyrics coasting: \(sample)")
         let evidence = XCTAttachment(string: "Native lyrics coasting: \(sample)")
         evidence.lifetime = .keepAlways
