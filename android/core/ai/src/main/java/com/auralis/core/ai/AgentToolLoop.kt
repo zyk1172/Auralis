@@ -354,10 +354,16 @@ class AgentToolLoop(
         var askedForTool = false
         var stalledRounds = 0
 
-        fun receiptReply(): String? = if (receipts.isEmpty()) null else buildList {
-            addAll(writes.values.map { it.second })
-            addAll(receipts.values.filter { !it.confirmed }.map { it.message })
-        }.joinToString("\n")
+        fun receiptFailures(): List<String> = receipts.values.filter { !it.confirmed }.map { it.message }
+
+        fun receiptReply(): String? = if (receipts.isEmpty()) null else
+            (writes.values.map { it.second } + receiptFailures()).joinToString("\n")
+
+        fun finalAnswer(answer: String): String = if (answer.isEmpty()) {
+            receiptReply().orEmpty()
+        } else {
+            (listOf(answer) + receiptFailures().filterNot { it in answer }).joinToString("\n")
+        }
 
         suspend fun finish(answer: String): AgentRunResult {
             onEvent(AgentRunEvent.AssistantText(answer))
@@ -411,7 +417,10 @@ class AgentToolLoop(
 
             lastModel = response.model
             if (response.termination.kind == AiStreamTerminationKind.Refused) {
-                return finish(receiptReply() ?: response.content.ifBlank { incomplete("模型明确拒绝了这项请求。") })
+                val reply = receiptReply()
+                val refusal = response.content.trim()
+                return finish(listOfNotNull(reply, refusal.takeIf { it.isNotEmpty() }).joinToString("\n")
+                    .ifEmpty { incomplete("模型明确拒绝了这项请求。") })
             }
             val calls = response.toolCalls.orEmpty().takeIf { tools != null }.orEmpty()
             if (calls.isEmpty()) {
@@ -437,7 +446,7 @@ class AgentToolLoop(
                 if (missingResult || unverifiedWrites.isNotEmpty() || (answer.isEmpty() && verifiedReply == null)) {
                     return finish(incomplete(lastFailure ?: "没有取得所需的工具结果或可用答复。"))
                 }
-                return finish(verifiedReply ?: answer)
+                return finish(finalAnswer(answer))
             }
 
             messages += AiMessage(

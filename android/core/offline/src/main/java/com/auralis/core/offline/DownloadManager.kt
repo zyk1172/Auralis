@@ -17,6 +17,7 @@ import com.auralis.core.domain.GlobalId
 import com.auralis.core.domain.Track
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -113,9 +114,9 @@ class DownloadManager(
         cancelTask(key)
         scope.launch {
             try {
+                deleteCacheFiles(gid)
                 downloads.record(DownloadRecord(gid, DownloadStatus.NotDownloaded, 0f, null))
                 downloads.remove(gid)
-                cacheFor(gid).delete()
                 promotionStore.remove(gid)
                 stagingFor(key).delete()
             } finally {
@@ -148,9 +149,25 @@ class DownloadManager(
     }
 
     fun deleteCached(gid: GlobalId) {
+        cancel(gid)
+    }
+
+    private suspend fun deleteCacheFiles(gid: GlobalId) {
         cacheFor(gid).delete()
-        promotionStore.remove(gid)
-        scope.launch { downloads.remove(gid) }
+        val legacyName = legacyCacheName(gid)
+        val legacyPaths = setOf(
+            File(cacheDir, legacyName).absolutePath,
+            File(File(context.filesDir, LEGACY_CACHE_DIR_NAME), legacyName).absolutePath,
+        )
+        if (legacyPaths.none { File(it).isFile }) return
+        val records = downloads.observeAll(null).first()
+        val own = records.firstOrNull { it.globalId == gid }?.localPath
+        if (own != null && own in legacyPaths && records.none {
+                it.globalId != gid && it.status == DownloadStatus.Downloaded &&
+                    legacyCacheName(it.globalId) == legacyName && localCachePath(it.globalId) == null
+            }) {
+            File(own).delete()
+        }
     }
 
     fun localCachePath(gid: GlobalId): String? {
@@ -162,7 +179,12 @@ class DownloadManager(
     fun promotedMappings(): Map<GlobalId, GlobalId> = promotionStore.mappings()
 
     suspend fun hydrate(trackFor: suspend (GlobalId) -> Track?) {
-        downloads.observeAll(null).first().forEach { record ->
+        val records = downloads.observeAll(null).first()
+        val legacyOwners = records.asSequence()
+            .filter { it.status == DownloadStatus.Downloaded && localCachePath(it.globalId) == null }
+            .groupingBy { legacyCacheName(it.globalId) }
+            .eachCount()
+        records.forEach { record ->
             when (record.status) {
                 DownloadStatus.Queued, DownloadStatus.Downloading -> {
                     val track = trackFor(record.globalId)
@@ -181,11 +203,35 @@ class DownloadManager(
                     }
                 }
                 DownloadStatus.Downloaded -> {
-                    // Migrate identities for downloads created before this feature.
-                    if (localCachePath(record.globalId) != null) promotionStore.promote(record.globalId)
+                    restoreDownloaded(record, legacyOwners[legacyCacheName(record.globalId)] == 1)
                 }
                 else -> Unit
             }
+        }
+    }
+
+    private suspend fun restoreDownloaded(record: DownloadRecord, uniqueLegacyOwner: Boolean) {
+        val id = record.globalId
+        if (cancelingKeys.contains(id.serialized) || activeTasks.containsKey(id.serialized)) return
+        val target = cacheFor(id)
+        val existing = localCachePath(id)
+        val path = existing ?: if (uniqueLegacyOwner) {
+            // Older paths can refer to either directory after the earlier cache relocation.
+            val name = legacyCacheName(id)
+            val legacy = sequenceOf(
+                File(cacheDir, name),
+                File(File(context.filesDir, LEGACY_CACHE_DIR_NAME), name),
+            ).firstOrNull { it.isFile && it.length() > 0 }
+            if (legacy?.renameTo(target) == true) target.absolutePath else legacy?.absolutePath
+        } else null
+        if (path != null) {
+            if (path != record.localPath) downloads.record(record.copy(localPath = path))
+            promotionStore.promote(id)
+        } else {
+            // Missing files and ambiguous legacy files both require a fresh download.
+            // Leave ambiguous bytes on disk since their owner cannot be established.
+            promotionStore.remove(id)
+            downloads.record(record.copy(status = DownloadStatus.Failed, progress = 0f, localPath = null))
         }
     }
 
@@ -421,9 +467,16 @@ class DownloadManager(
         else -> DownloadFailure(DownloadFailureKind.Unknown, "HTTP $code")
     }
 
-    private fun cacheFor(gid: GlobalId): File = File(cacheDir, "${sanitize(gid.serialized)}.cache")
-    private fun stagingFor(key: String): File = File(stagingDir, "${sanitize(key)}.download")
-    private fun sanitize(raw: String): String = raw.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(120)
+    private fun cacheFor(gid: GlobalId): File = File(cacheDir, "${fileKey(gid.serialized)}.cache")
+    private fun stagingFor(key: String): File = File(stagingDir, "${fileKey(key)}.download")
+
+    private fun legacyCacheName(gid: GlobalId): String =
+        "${gid.serialized.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(120)}.cache"
+
+    private fun fileKey(key: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        return "sha256-" + digest.joinToString("") { "%02x".format(it) }
+    }
 
     companion object {
         private const val LEGACY_CACHE_DIR_NAME = "trackcache"

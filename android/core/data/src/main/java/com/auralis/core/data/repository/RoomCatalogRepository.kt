@@ -147,6 +147,9 @@ class RoomCatalogRepository(
     override suspend fun servers(): List<ServerAccount> =
         serverDao.observeAll().first().map(::toServerAccount)
 
+    internal suspend fun server(serverId: ServerId): ServerAccount? =
+        serverDao.get(serverId.value)?.let(::toServerAccount)
+
     override suspend fun upsertServer(account: ServerAccount) {
         serverDao.upsert(
             ServerEntity(
@@ -659,14 +662,19 @@ class RoomCatalogRepository(
         }
     }
 
-    /** 整目录快照提交（首连全量同步用）。单事务：中途任何一步失败，旧目录仍完整。 */
+    /**
+     * Atomically replaces the fetched parts of a server catalog along with its account and favorites.
+     * A null optional list leaves its previous rows intact. An empty fetched list clears them.
+     */
     suspend fun commitCatalogSnapshot(
         serverId: ServerId,
-        artists: List<Artist>,
+        artists: List<Artist>?,
         albums: List<Album>,
         tracks: List<Track>,
-        genres: List<Genre>,
-        playlists: List<Playlist>,
+        genres: List<Genre>?,
+        playlists: List<Playlist>?,
+        account: ServerAccount? = null,
+        favoriteTrackIds: List<String>? = null,
     ) {
         val now = System.currentTimeMillis()
         val sid = serverId.value
@@ -676,18 +684,20 @@ class RoomCatalogRepository(
             val oldFtsIds = trackFtsDao.idsForServer(sid)
 
             // 2) 删除该服务器旧目录。
-            artistDao.deleteByServer(sid)
+            if (artists != null) artistDao.deleteByServer(sid)
             albumDao.deleteByServer(sid)
             trackDao.deleteByServer(sid)
             if (oldFtsIds.isNotEmpty()) {
                 oldFtsIds.chunked(FTS_DELETE_CHUNK).forEach { trackFtsDao.delete(it) }
             }
-            genreDao.deleteByServer(sid)
-            playlistDao.deleteTracksByServer(sid)
-            playlistDao.deleteByServer(sid)
+            if (genres != null) genreDao.deleteByServer(sid)
+            if (playlists != null) {
+                playlistDao.deleteTracksByServer(sid)
+                playlistDao.deleteByServer(sid)
+            }
 
             // 3) 写新目录（同 server 前缀的 globalId 幂等；分批防 SQLite 参数上限）。
-            artists.chunked(WRITE_CHUNK).forEach { chunk ->
+            artists?.chunked(WRITE_CHUNK)?.forEach { chunk ->
                 artistDao.upsertAll(
                     chunk.map {
                         ArtistEntity(
@@ -754,7 +764,7 @@ class RoomCatalogRepository(
                     }
                 )
             }
-            genres.chunked(WRITE_CHUNK).forEach { chunk ->
+            genres?.chunked(WRITE_CHUNK)?.forEach { chunk ->
                 genreDao.upsertAll(
                     chunk.map {
                         GenreEntity(
@@ -769,7 +779,7 @@ class RoomCatalogRepository(
                     }
                 )
             }
-            playlists.chunked(WRITE_CHUNK).forEach { chunk ->
+            playlists?.chunked(WRITE_CHUNK)?.forEach { chunk ->
                 playlistDao.upsertAll(
                     chunk.map {
                         PlaylistEntity(
@@ -786,7 +796,7 @@ class RoomCatalogRepository(
                 )
             }
             // 歌单曲目关联：直接替换（在 withTransaction 内避免嵌套 @Transaction DAO 方法）。
-            playlists.forEach { playlist ->
+            playlists?.forEach { playlist ->
                 // 历史实现是「每个 trackId 一次 trackDao.get」的点查循环：一张千首歌单就是
                 // 一千次 SQLite 往返，全部压在同一次事务里，长时间持锁并阻塞其它读写。
                 // 改为按批 `IN` 读取后再按原顺序过滤。
@@ -804,32 +814,32 @@ class RoomCatalogRepository(
                     }
                 }
             }
+            if (account != null) upsertServer(account)
+            if (favoriteTrackIds != null) replaceFavoriteTracks(serverId, favoriteTrackIds)
         }
     }
 
     /**
      * 服务器收藏回流（对齐 Apple connect 尾部 starred 处理）：
      * 以 getStarred2 的完整集合为准替换该服务器 Track 收藏，本地“手动取消”之外
-     * 的漂移会被远端纠正。单事务。
+     * 的漂移会被远端纠正。必须在目录提交的事务中调用。
      */
-    suspend fun replaceFavoriteTracks(serverId: ServerId, remoteTrackIds: List<String>) {
+    private suspend fun replaceFavoriteTracks(serverId: ServerId, remoteTrackIds: List<String>) {
         val sid = serverId.value
-        database.withTransaction {
-            annotationDao.deleteFavoritesByServerAndKind(sid, FavoriteKind.Track.name)
-            val now = System.currentTimeMillis()
-            remoteTrackIds.chunked(WRITE_CHUNK).forEach { chunk ->
-                annotationDao.upsertFavorites(
-                    chunk.map { tid ->
-                        FavoriteEntity(
-                            globalId = "$sid:$tid",
-                            serverId = sid,
-                            kind = FavoriteKind.Track.name,
-                            value = true,
-                            updatedAt = now,
-                        )
-                    }
-                )
-            }
+        annotationDao.deleteFavoritesByServerAndKind(sid, FavoriteKind.Track.name)
+        val now = System.currentTimeMillis()
+        remoteTrackIds.chunked(WRITE_CHUNK).forEach { chunk ->
+            annotationDao.upsertFavorites(
+                chunk.map { tid ->
+                    FavoriteEntity(
+                        globalId = "$sid:$tid",
+                        serverId = sid,
+                        kind = FavoriteKind.Track.name,
+                        value = true,
+                        updatedAt = now,
+                    )
+                }
+            )
         }
     }
 

@@ -278,14 +278,21 @@ final class AuralisMusicHapticsUITests: XCTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 15))
             button.tap()
             let scroll = app.scrollViews["auralis.nowPlaying.lyricsScroll"].firstMatch
-            XCTAssertTrue(scroll.waitForExistence(timeout: 10))
-            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: 0)
+            let ready = waitUntil(timeout: 15) {
+                scroll.exists && scroll.isHittable &&
+                    abs(scroll.frame.midX - app.frame.midX) < 20 && scroll.frame.height > 120
+            }
+            XCTAssertTrue(ready, "The lyrics viewport must settle on screen before the drag")
+            // Keep both coordinates in the lyrics viewport while the chrome collapses.
+            let frame = scroll.frame
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: frame.midX, dy: frame.minY + frame.height * 0.65))
+            let end = origin.withOffset(CGVector(dx: frame.midX, dy: frame.minY + frame.height * 0.25))
+            start.press(forDuration: 0.12, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: 0)
             let coasted = waitUntil(timeout: 20) {
                 ((scroll.value as? String) ?? "").hasPrefix("coast:")
             }
-            XCTAssertTrue(coasted, "A flick must coast natively; actual: \(String(describing: scroll.value))")
+            XCTAssertTrue(coasted, "A drag at \(velocity.rawValue) pt/s must report native settling; actual: \(String(describing: scroll.value))")
             let value = try XCTUnwrap(scroll.value as? String)
             return try XCTUnwrap(Double(value.dropFirst("coast:".count)))
         }

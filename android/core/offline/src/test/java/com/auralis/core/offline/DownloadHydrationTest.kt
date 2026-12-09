@@ -5,6 +5,7 @@ import com.auralis.core.domain.DownloadRecord
 import com.auralis.core.domain.DownloadStatus
 import com.auralis.core.domain.GlobalId
 import com.auralis.core.domain.ServerId
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -13,6 +14,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -109,4 +111,39 @@ class DownloadHydrationTest : OfflineTestBase() {
 
         assertEquals(DownloadStatus.Failed, repo.statusOf(GlobalId(serverId, "ghost")))
     }
+
+    @Test
+    fun uniqueLegacyDownloadRemainsPlayableAfterHydration() = runBlocking {
+        val id = GlobalId(serverId, "existing")
+        val legacy = File(context().filesDir, "localmusic/downloads/server-x_existing.cache")
+        legacy.writeText("existing audio")
+        repo.seed(DownloadRecord(id, DownloadStatus.Downloaded, 1f, legacy.absolutePath))
+
+        manager.hydrate { null }
+
+        val updated = requireNotNull(repo.localPath(id))
+        assertEquals("existing audio", File(updated).readText())
+        assertEquals(updated, manager.localCachePath(id))
+        assertEquals(DownloadStatus.Downloaded, repo.statusOf(id))
+    }
+
+    @Test
+    fun ambiguousLegacyDownloadIsAvailableForRetryWithoutPlayingTheWrongFile() = runBlocking {
+        val first = GlobalId(serverId, "disc:one")
+        val second = GlobalId(serverId, "disc_one")
+        val shared = File(context().filesDir, "localmusic/downloads/server-x_disc_one.cache")
+        shared.writeText("unknown audio")
+        for (id in listOf(first, second)) {
+            repo.seed(DownloadRecord(id, DownloadStatus.Downloaded, 1f, shared.absolutePath))
+        }
+
+        manager.hydrate { null }
+
+        for (id in listOf(first, second)) {
+            assertEquals(DownloadStatus.Failed, repo.statusOf(id))
+            assertNull(repo.localPath(id))
+        }
+        assertTrue(shared.exists())
+    }
+
 }

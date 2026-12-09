@@ -514,4 +514,30 @@ class AgentToolLoopTest {
         assertTrue(toolMsg2.content.contains("私密歌词正文"))
     }
 
+
+    @Test
+    fun finalModelAnswerIncludesExplanationAfterConfirmedWrite() = runBlocking {
+        val provider = FakeLoopProvider(
+            AiCompletionResponse(
+                model = "m", content = "", finishReason = "tool_calls",
+                toolCalls = listOf(toolCall("create")),
+            ),
+            final("已建歌单。它适合晚间收听，因为选曲都比较轻柔。"),
+        )
+        val tools = AgentToolRegistry().apply {
+            registerOperation(AgentToolDescriptor(
+                name = "create", description = "创建歌单", sideEffect = ToolSideEffect.Write,
+            )) { AgentOperationReceipt.confirmed("已建歌单") }
+        }
+        val result = AgentToolLoop(provider, tools).run(
+            systemPrompt = null,
+            userText = "建歌单并解释为什么适合晚间收听",
+            model = "m",
+            authorizeOperations = setOf("create"),
+            expectedSideEffect = ToolSideEffect.Write,
+        )
+        assertEquals(2, provider.requests.size)
+        assertEquals("已建歌单。它适合晚间收听，因为选曲都比较轻柔。", result.finalAnswer)
+    }
+
 }

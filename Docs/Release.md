@@ -104,9 +104,9 @@ git push origin v1.1.1
 
 推送 tag 触发 `.github/workflows/release.yml`：
 
-1. `metadata`：校验 tag 与 `VERSION` 一致；
+1. `metadata` 校验 tag 与 `VERSION` 一致，并等待其提交在 `main` 上的 Apple CI 通过；
 2. `android`：跑单测，产出手机 / TV 两个 APK；
-3. `macos`：校验 XcodeGen 一致性、跑 `swift test`、产出未签名 DMG；
+3. `macos` 校验 XcodeGen 一致性并产出未签名 DMG，复用 Apple CI 的 Swift 和 iOS 测试结果；
 4. `publish`：汇总产物与 `SHA256SUMS.txt`，用 `gh release create` 建 Release，
    说明取自 `CHANGELOG.md` 对应段落。
 
@@ -114,7 +114,7 @@ git push origin v1.1.1
 
 ### 4. iOS（可选，需要 secrets）
 
-手动触发 `Publish iOS to App Store Connect`，填入同一个 tag：归档 → 用 App Store Connect
+手动触发 `Publish iOS to App Store Connect` 并填入同一个 tag。Apple CI 通过后才归档并用 App Store Connect
 API Key 导出 IPA → `xcrun altool --upload-app` 上传 → 清理临时钥匙串。
 
 需要的仓库 secrets：

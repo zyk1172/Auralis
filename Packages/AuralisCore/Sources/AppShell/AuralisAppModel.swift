@@ -2394,6 +2394,7 @@ public final class AuralisAppModel: ObservableObject {
     }
 
     private func selectAndPlay(_ track: Track, reconcileQueue: Bool) {
+        guard ToolExecutionContext.permitsMutationCommit else { return }
         invalidatePlaybackIntent()
         CrashLog.shared.log("selectAndPlay 开始: \(track.title) (id=\(track.id.rawValue))")
         cancelCurrentHapticsIdentityUpgrade()
@@ -2481,6 +2482,7 @@ public final class AuralisAppModel: ObservableObject {
 
             // 已下载文件 → 现有 URL → 按需刷新，所有播放入口共用同一解析规则。
             guard var playable = await self.resolvePlayableTrack(track) else {
+                guard !Task.isCancelled, ToolExecutionContext.permitsMutationCommit else { return }
                 self.playbackError = .engineFailure(String(localized: "无法取得可播放地址", bundle: .module))
                 self.playbackState = .failed(.engineFailure(String(localized: "无法取得可播放地址", bundle: .module)))
                 self.syncProgressTimer()
@@ -3382,17 +3384,18 @@ public final class AuralisAppModel: ObservableObject {
     private func playWithMusicHaptics(
         track: Track,
         favorite: Bool,
-        duration: TimeInterval
+        duration: TimeInterval,
+        lease: ToolExecutionLease? = ToolExecutionContext.lease
     ) async throws -> MusicHapticsPlaybackPreparation? {
         let preparationRevision = hapticsPreferenceRevision
-        guard !Task.isCancelled,
+        guard !Task.isCancelled, lease?.isValidSnapshot != false,
               queueIdentity(currentTrack) == queueIdentity(track)
         else { throw CancellationError() }
 
         let preparationTask = Task { @MainActor [weak self] in
             guard let self else { return nil as MusicHapticsPlaybackPreparation? }
             let identity = await self.prioritizedMusicHapticsIdentity(for: track)
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, lease?.isValidSnapshot != false,
                   self.hapticsPreferenceRevision == preparationRevision,
                   self.queueIdentity(self.currentTrack) == self.queueIdentity(track)
             else { return nil }
@@ -3410,7 +3413,14 @@ public final class AuralisAppModel: ObservableObject {
         }, onCancel: {
             preparationTask.cancel()
         })
-        try Task.checkCancellation()
+        // The app's unstructured playback task outlives the assistant's waiting task.
+        // Recheck the original lease after preparation, at the actual player boundary.
+        guard !Task.isCancelled, lease?.isValidSnapshot != false else {
+            if let preparationBeforeAudioStart {
+                musicHaptics.discardPreparedAnalysis(preparationBeforeAudioStart)
+            }
+            throw CancellationError()
+        }
         if let preparationBeforeAudioStart,
            let avEngine = engine as? AVFoundationPlaybackEngine {
             avEngine.setMusicHapticsPlaybackPreparation(preparationBeforeAudioStart)
@@ -4348,6 +4358,8 @@ public final class AuralisAppModel: ObservableObject {
     }
 
     public func togglePlayback() {
+        let lease = ToolExecutionContext.lease
+        guard lease?.isValidSnapshot != false else { return }
         invalidatePlaybackIntent()
         let generation = playbackIntentGeneration
         if playbackState == .playing || playbackState == .buffering || playbackState == .stalled {
@@ -4357,7 +4369,8 @@ public final class AuralisAppModel: ObservableObject {
         // engine.play() / engine.pause() 内部触发 FIG/MediaRemote 断言，必须 defer 到主线程。
         DispatchQueue.main.async {
             Task { @MainActor in
-                guard self.playbackIntentGeneration == generation else { return }
+                guard self.playbackIntentGeneration == generation,
+                      lease?.isValidSnapshot != false else { return }
                 var restoredHapticsPreparation: MusicHapticsPlaybackPreparation?
                 let restoredHapticsRevision = self.hapticsPreferenceRevision
                 if self.playbackState == .playing
@@ -4384,7 +4397,8 @@ public final class AuralisAppModel: ObservableObject {
                             restoredHapticsPreparation = try await self.playWithMusicHaptics(
                                 track: playable,
                                 favorite: playable.isFavorite,
-                                duration: max(playable.duration, self.currentTrack.duration)
+                                duration: max(playable.duration, self.currentTrack.duration),
+                                lease: lease
                             )
                             if self.playbackPosition > 0 {
                                 await self.engine.seek(to: self.playbackPosition)
@@ -4392,7 +4406,10 @@ public final class AuralisAppModel: ObservableObject {
                         } else {
                             try await self.engine.resume()
                         }
+                    } catch is CancellationError {
+                        return
                     } catch {
+                        guard lease?.isValidSnapshot != false else { return }
                         self.playbackState = .failed(.engineFailure(error.localizedDescription))
                     }
                 }
