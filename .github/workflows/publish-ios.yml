@@ -30,8 +30,39 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Validate iOS release commit and Apple CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.release_tag }}
+
+      - name: Validate tag and version
+        id: release
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          python3 Scripts/version.py check --tag "${RELEASE_TAG}"
+          echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Require Apple CI for the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: bash Scripts/require_apple_ci.sh "${RELEASE_SHA}"
+
   upload:
     name: Archive and upload iOS build
+    needs: verify
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -57,14 +88,11 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout release tag
+      - name: Checkout validated release commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag }}
+          ref: ${{ needs.verify.outputs.sha }}
           fetch-depth: 0
-
-      - name: Validate tag and version
-        run: python3 Scripts/version.py check --tag "${{ inputs.release_tag }}"
 
       - name: Generate Xcode project
         shell: bash

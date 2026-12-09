@@ -6,6 +6,10 @@ import com.auralis.core.data.connector.EndpointKind
 import com.auralis.core.data.connector.ProductionServerConnector
 import com.auralis.core.data.db.AuralisDatabase
 import com.auralis.core.data.repository.RoomCatalogRepository
+import com.auralis.core.domain.FavoriteKind
+import com.auralis.core.domain.GlobalId
+import com.auralis.core.domain.Playlist
+import com.auralis.core.domain.PlaylistId
 import com.auralis.core.domain.ServerAccount
 import com.auralis.core.domain.ServerId
 import kotlinx.coroutines.Dispatchers
@@ -16,9 +20,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -383,4 +391,118 @@ class ProductionServerConnectorTest : RoomDbTest() {
             internal.shutdown()
         }
     }
+
+    @Test
+    fun duplicateAddWithWrongPasswordPreservesExistingAccount() = runBlocking {
+        MockWebServer().use { remote ->
+            remote.enqueueCatalog()
+            val conn = connector()
+            val first = conn.connect("Saved", url(remote), null, "u", "correct", null)
+            assertTrue(first is ConnectionOutcome.Success)
+            val account = repo.servers().single()
+            val track = trackOf(account.id, "old-song", "Saved song")
+            repo.commitCatalogSnapshot(account.id, emptyList(), emptyList(), listOf(track), emptyList(), emptyList())
+
+            remote.enqueueAuthFailure()
+            val second = conn.connect("Duplicate", url(remote), null, "u", "wrong", null)
+            assertTrue(second is ConnectionOutcome.AuthFailed)
+            assertEquals("Old credential is restored", "correct", vault.retrieve(requireNotNull(account.credentialReference)))
+            assertEquals("Existing account should survive duplicate add", listOf(account), repo.servers())
+            assertEquals(track, repo.track(track.globalId))
+        }
+    }
+
+    @Test
+    fun unavailableAuxiliaryEndpointsPreserveTheirPreviousRows() = runBlocking {
+        MockWebServer().use { remote ->
+            remote.enqueueCatalog()
+            val conn = connector()
+            val first = conn.connect("Saved", url(remote), null, "u", "correct", null)
+            assertTrue(first is ConnectionOutcome.Success)
+            val account = repo.servers().single()
+            val playlist = Playlist(
+                PlaylistId("p1"), account.id, "Saved playlist",
+            )
+            val oldArtist = artistOf(account.id, "a1", "Saved artist")
+            repo.commitCatalogSnapshot(account.id, listOf(oldArtist), emptyList(), emptyList(), emptyList(), listOf(playlist))
+            val baseline = remote.dispatcher
+            remote.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    if ("getPlaylists.view" in path || "getArtists.view" in path) {
+                        return MockResponse().setResponseCode(503)
+                    }
+                    return baseline.dispatch(request)
+                }
+            }
+            val second = conn.resync(account)
+            assertTrue(second is ConnectionOutcome.Success)
+            assertEquals("A failed endpoint must not clear the previous playlist", playlist, repo.playlist(playlist.globalId))
+            assertEquals(oldArtist, repo.artist(oldArtist.globalId))
+
+            remote.enqueueCatalog()
+            assertTrue(conn.resync(account) is ConnectionOutcome.Success)
+            assertNull(repo.playlist(playlist.globalId))
+            assertNull(repo.artist(oldArtist.globalId))
+        }
+    }
+
+    @Test
+    fun successfulEmptyFavoritesClearOldStars() = runBlocking {
+        MockWebServer().use { remote ->
+            remote.enqueueCatalogWithStarredSong()
+            val conn = connector()
+            val first = conn.connect("Saved", url(remote), null, "u", "correct", null)
+            assertTrue(first is ConnectionOutcome.Success)
+            val account = repo.servers().single()
+            val id = GlobalId(account.id, "s1")
+            val kind = FavoriteKind.Track
+            assertTrue(repo.isFavorite(id, kind))
+
+            val baseline = remote.dispatcher
+            remote.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if ("getStarred2.view" in request.path.orEmpty()) {
+                        return MockResponse().setBody(SubsonicJson.pingOk)
+                    }
+                    return baseline.dispatch(request)
+                }
+            }
+            assertTrue(conn.resync(account) is ConnectionOutcome.Success)
+            assertTrue(repo.isFavorite(id, kind))
+
+            remote.enqueueCatalog()
+            assertTrue(conn.resync(account) is ConnectionOutcome.Success)
+            assertFalse(repo.isFavorite(id, kind))
+        }
+    }
+
+    @Test
+    fun missingAlbumListDoesNotReplaceCatalog() = runBlocking {
+        MockWebServer().use { remote ->
+            remote.enqueueCatalog()
+            val conn = connector()
+            val first = conn.connect("Saved", url(remote), null, "u", "correct", null)
+            assertTrue(first is ConnectionOutcome.Success)
+            val account = repo.servers().single()
+            val track = trackOf(account.id, "old-song", "Saved song")
+            val album = albumOf(account.id, "old-album", "Saved album")
+            repo.commitCatalogSnapshot(account.id, emptyList(), listOf(album), listOf(track), emptyList(), emptyList())
+            val baseline = remote.dispatcher
+            remote.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if ("getAlbumList2.view" in request.path.orEmpty()) {
+                        return MockResponse().setBody(SubsonicJson.pingOk)
+                    }
+                    return baseline.dispatch(request)
+                }
+            }
+
+            val second = conn.resync(account)
+            assertTrue(second is ConnectionOutcome.Failed)
+            assertEquals(track, repo.track(track.globalId))
+            assertEquals(album, repo.album(album.globalId))
+        }
+    }
+
 }

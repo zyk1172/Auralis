@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import AgentKit
 @testable import AppShell
+import Combine
 import Application
 import Domain
 import Foundation
@@ -220,6 +222,30 @@ struct AsyncOwnershipRegressionTests {
         await settle()
         #expect(model.currentTrack.id == "2")
         #expect(!(await engine.playedIDs()).contains("1"))
+    }
+
+    @Test("Revoked assistant playback cannot start after URL resolution")
+    func assistantPlaybackAfterRevocation() async {
+        let connector = AuditConnector(destination: result("b"))
+        let engine = AuditEngine()
+        let model = model(connector, playlists: [], engine: engine)
+        let lease = ToolExecutionLease(runID: UUID(), sessionID: UUID(), generation: 1)
+        var requested = track("1")
+        requested.streamURL = nil
+
+        ToolExecutionContext.$lease.withValue(lease) {
+            model.selectAndPlay(requested)
+        }
+        let generation = model.playbackIntentGeneration
+        await connector.entered.wait()
+
+        let (updates, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let subscription = model.playbackIntentUpdates.sink { continuation.yield() }
+        defer { subscription.cancel() }
+        lease.revoke()
+        await connector.release.open()
+        for await _ in updates where model.settledSelectionGeneration == generation { break }
+        #expect((await engine.playedIDs()).isEmpty)
     }
 
     @Test("Stream recovery cannot restart after an explicit stop")

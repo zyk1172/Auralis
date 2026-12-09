@@ -3,9 +3,6 @@ package com.auralis.core.data.connector
 
 import com.auralis.core.data.repository.RoomCatalogRepository
 import com.auralis.core.domain.Album
-import com.auralis.core.domain.Artist
-import com.auralis.core.domain.Genre
-import com.auralis.core.domain.Playlist
 import com.auralis.core.domain.ServerAccount
 import com.auralis.core.domain.ServerId
 import com.auralis.core.domain.Track
@@ -19,21 +16,20 @@ import com.auralis.core.opensubsonic.Child
 import com.auralis.core.domain.AlbumId
 import com.auralis.core.domain.ArtistId
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 
 /** 端点探测原始结果。Apple 语义：Transport/5xx → 不可达；认证错误绝不当作断网。 */
@@ -102,15 +98,15 @@ sealed interface TestConnectionResult {
  *    协议错误直接失败（不偷偷切外网）。成功路径返回选中端点并由 [registry] 登记，
  *    之后 sync / resync / stream / download / cover / lyrics / star / rating /
  *    playlist / search / scrobble / similar 全部从注册表取 client。
- * 3. **失败补偿**：逆序恢复（catalog → 凭据），尽力恢复不再抛，避免掩盖原始错误。
- * 4. **目录提交**：全量拉取完成后才 `commitCatalogSnapshot`（单事务）；失败保留旧目录。
+ * 3. **失败补偿**：恢复凭据；账户和目录写入由同一个数据库事务提交或回滚。
+ * 4. **目录提交**：必需数据全部拉取后提交；无法取得的可选分类保留旧数据。
  */
 class ProductionServerConnector(
     private val vault: CredentialVault,
     private val repository: RoomCatalogRepository,
     private val http: OkHttpClient = ServerClientRegistry.defaultHttpClient(),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val accountMutation = Mutex()
     private val _stage = MutableStateFlow(ConnectionStage.Idle)
     val stage: StateFlow<ConnectionStage> = _stage.asStateFlow()
 
@@ -226,14 +222,7 @@ class ProductionServerConnector(
 
     // --------------------------------------------------------------- 连接主流程
 
-    /**
-     * 连接（新增或编辑）。
-     *
-     * @param fixedServerId 编辑场景传入既有账号的 id，保持身份稳定（改地址/用户名
-     *   不新建重复服务器、凭据引用不变）；null = 新增，按地址+用户名派生稳定 id。
-     * @param previousAccount 编辑场景的旧账户；null 表示全新服务器。其值仅用于失败补偿
-     *   （恢复旧账户 / 判断是否需要 purge），地址/凭据总是以本次输入为准。
-     */
+    /** 连接新服务器，或以固定身份更新已有服务器。 */
     suspend fun connect(
         displayName: String,
         baseUrl: String,
@@ -242,89 +231,74 @@ class ProductionServerConnector(
         secret: String,
         previousAccount: ServerAccount?,
         fixedServerId: ServerId? = null,
+    ): ConnectionOutcome = accountMutation.withLock {
+        connectLocked(displayName, baseUrl, externalBaseUrl, username, secret, fixedServerId ?: previousAccount?.id)
+    }
+
+    private suspend fun connectLocked(
+        displayName: String,
+        baseUrl: String,
+        externalBaseUrl: String?,
+        username: String?,
+        secret: String,
+        fixedServerId: ServerId?,
     ): ConnectionOutcome {
         _stage.value = ConnectionStage.Validating
-        // 策略校验先于一切副作用：内嵌凭据 / http 明文连公网在写 Vault 之前就被拒。
-        ServerURLPolicy.validate(baseUrl)?.let {
-            _stage.value = ConnectionStage.Done
-            return ConnectionOutcome.Failed(it.message)
-        }
-        if (!externalBaseUrl.isNullOrBlank()) {
-            ServerURLPolicy.validate(externalBaseUrl)?.let {
-                _stage.value = ConnectionStage.Done
-                return ConnectionOutcome.Failed(it.message)
+        try {
+            // 拒绝内嵌凭据和公网明文 HTTP，再访问凭据库。
+            ServerURLPolicy.validate(baseUrl)?.let { return ConnectionOutcome.Failed(it.message) }
+            if (!externalBaseUrl.isNullOrBlank()) {
+                ServerURLPolicy.validate(externalBaseUrl)?.let { return ConnectionOutcome.Failed(it.message) }
             }
-        }
-        val normalized = normalizedBaseUrl(baseUrl)
-        val normalizedExternal = externalBaseUrl?.takeIf { it.isNotBlank() }?.let(::normalizedBaseUrl)
-        if (normalized == null) return ConnectionOutcome.Failed("内网地址无效（需要 http/https + 主机名）")
-        if (externalBaseUrl?.isNotBlank() == true && normalizedExternal == null) {
-            return ConnectionOutcome.Failed("外网地址无效")
-        }
-        val serverId = fixedServerId ?: stableServerId(normalized, username)
-        val credentialRef = credentialReferenceFor(serverId)
+            val normalized = normalizedBaseUrl(baseUrl)
+                ?: return ConnectionOutcome.Failed("内网地址无效（需要 http/https + 主机名）")
+            val normalizedExternal = externalBaseUrl?.takeIf { it.isNotBlank() }?.let(::normalizedBaseUrl)
+            if (externalBaseUrl?.isNotBlank() == true && normalizedExternal == null) {
+                return ConnectionOutcome.Failed("外网地址无效")
+            }
+            val serverId = fixedServerId ?: stableServerId(normalized, username)
+            val credentialRef = credentialReferenceFor(serverId)
+            // 严格读取：读取失败时不能把已有凭据误当成不存在。
+            val previousSecret = vault.retrieve(credentialRef)
+            val candidate = ServerAccount(
+                id = serverId,
+                displayName = displayName,
+                baseUrl = normalized,
+                externalBaseUrl = normalizedExternal,
+                username = username,
+                credentialReference = credentialRef,
+            )
 
-        // R12 前置快照（严格读取）：区分「确实没有旧密码」与「读取失败」。
-        val previousSecret = vault.retrieve(credentialRef)
-        val candidate = ServerAccount(
-            id = serverId,
-            displayName = displayName,
-            baseUrl = normalized,
-            externalBaseUrl = normalizedExternal,
-            username = username,
-            credentialReference = credentialRef,
-        )
-
-        // 先写新凭据再认证（Apple 顺序：storingCredential → authenticating）。
-        _stage.value = ConnectionStage.StoringCredential
-        val selection = try {
-            vault.store(credentialRef, secret)
-            selectEndpoint(candidate)
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) { rollback(serverId, credentialRef, previousSecret, previousAccount) }
-            _stage.value = ConnectionStage.Done
-            throw e
-        }
-        return when (selection) {
-            is EndpointSelection.Reachable -> {
-                val outcome = try {
-                    syncOnEndpoint(selection.endpoint, candidate)
-                } catch (e: CancellationException) {
-                    withContext(NonCancellable) { rollback(serverId, credentialRef, previousSecret, previousAccount) }
-                    _stage.value = ConnectionStage.Done
-                    throw e
-                } catch (e: Exception) {
-                    rollback(serverId, credentialRef, previousSecret, previousAccount)
-                    _stage.value = ConnectionStage.Done
-                    return ConnectionOutcome.Failed("同步失败：${e.message ?: "未知错误"}")
+            var committed = false
+            try {
+                _stage.value = ConnectionStage.StoringCredential
+                vault.store(credentialRef, secret)
+                return when (val selection = selectEndpoint(candidate)) {
+                    is EndpointSelection.Reachable -> syncOnEndpoint(selection.endpoint, candidate).also {
+                        committed = true
+                    }
+                    EndpointSelection.AuthenticationFailed ->
+                        ConnectionOutcome.AuthFailed("认证失败：用户名或密码/API Key 不正确")
+                    EndpointSelection.Unreachable ->
+                        ConnectionOutcome.Unreachable("服务器不可达（内网与外网均无法连接）")
+                    is EndpointSelection.Failed -> ConnectionOutcome.Failed(selection.message)
                 }
-                if (outcome is ConnectionOutcome.Success) {
-                    _stage.value = ConnectionStage.Done
-                    outcome
-                } else {
-                    rollback(serverId, credentialRef, previousSecret, previousAccount)
-                    _stage.value = ConnectionStage.Done
-                    outcome
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return ConnectionOutcome.Failed("同步失败：${e.message ?: "未知错误"}")
+            } finally {
+                if (!committed) {
+                    withContext(NonCancellable) {
+                        runCatching {
+                            if (previousSecret == null) vault.delete(credentialRef)
+                            else vault.store(credentialRef, previousSecret)
+                        }
+                    }
                 }
             }
-
-            EndpointSelection.AuthenticationFailed -> {
-                rollback(serverId, credentialRef, previousSecret, previousAccount)
-                _stage.value = ConnectionStage.Done
-                ConnectionOutcome.AuthFailed("认证失败：用户名或密码/API Key 不正确")
-            }
-
-            EndpointSelection.Unreachable -> {
-                rollback(serverId, credentialRef, previousSecret, previousAccount)
-                _stage.value = ConnectionStage.Done
-                ConnectionOutcome.Unreachable("服务器不可达（内网与外网均无法连接）")
-            }
-
-            is EndpointSelection.Failed -> {
-                rollback(serverId, credentialRef, previousSecret, previousAccount)
-                _stage.value = ConnectionStage.Done
-                ConnectionOutcome.Failed(selection.message)
-            }
+        } finally {
+            _stage.value = ConnectionStage.Done
         }
     }
 
@@ -341,22 +315,21 @@ class ProductionServerConnector(
         externalBaseUrl: String?,
         username: String?,
         secret: String?,
-    ): ConnectionOutcome {
+    ): ConnectionOutcome = accountMutation.withLock {
         val effectiveSecret = if (secret.isNullOrBlank()) {
             vault.retrieve(credentialReferenceFor(account.id))
         } else {
             secret
         }
         if (effectiveSecret == null) {
-            return ConnectionOutcome.Failed("密码为空且本机没有已存凭据，请输入密码")
+            return@withLock ConnectionOutcome.Failed("密码为空且本机没有已存凭据，请输入密码")
         }
-        return connect(
+        connectLocked(
             displayName = displayName,
             baseUrl = baseUrl,
             externalBaseUrl = externalBaseUrl,
             username = username,
             secret = effectiveSecret,
-            previousAccount = account,
             fixedServerId = account.id,
         )
     }
@@ -453,12 +426,12 @@ class ProductionServerConnector(
 
     /**
      * 全量同步 + 提交 + 登记客户端（以**已选中**端点执行）。
-     * 收藏回流：以 getStarred2 完整集合写回 favorites（对齐 Apple connect 尾部）。
+     * 成功获取的收藏集合（包括空集合）和目录一起提交。
      */
     private suspend fun syncOnEndpoint(
         endpoint: ResolvedServerEndpoint,
         account: ServerAccount,
-    ): ConnectionOutcome {
+    ): ConnectionOutcome.Success {
         val client = endpoint.client
         _stage.value = ConnectionStage.Authenticating
         client.ping()
@@ -466,7 +439,7 @@ class ProductionServerConnector(
         optionalRequest { client.capabilities() }
         _stage.value = ConnectionStage.LoadingLibrary
 
-        val artists = optionalRequest { client.artists() }.getOrDefault(emptyList())
+        val artists = optionalRequest { client.artists() }.getOrNull()
         val albums = fetchAllAlbums(client)
         val tracks = ArrayList<Track>()
         val albumPage = ArrayList<Album>()
@@ -484,27 +457,28 @@ class ProductionServerConnector(
             }
             if (index % 10 == 9) delay(1)
         }
-        val genres = optionalRequest { client.genres() }.getOrDefault(emptyList())
-        val playlists = optionalRequest { client.playlists() }.getOrDefault(emptyList())
+        val genres = optionalRequest { client.genres() }.getOrNull()
+        val playlists = optionalRequest { client.playlists() }.getOrNull()
         // 服务器收藏回流：失败不阻断主流程，保留本地现状。
-        val starredIds = optionalRequest { client.starred().song.mapNotNull { it.id?.value } }.getOrDefault(emptyList())
+        val starredIds = optionalRequest { client.starred().song.mapNotNull { it.id?.value } }.getOrNull()
 
+        currentCoroutineContext().ensureActive()
         _stage.value = ConnectionStage.SavingLibrary
-        repository.commitCatalogSnapshot(
-            serverId = account.id,
-            artists = artists,
-            albums = albumPage,
-            tracks = tracks,
-            genres = genres,
-            playlists = playlists,
-        )
-        repository.upsertServer(account)
-        if (starredIds.isNotEmpty()) {
-            repository.replaceFavoriteTracks(account.id, starredIds)
+        // Once the database commit starts, finish registering that same snapshot and credential.
+        return withContext(NonCancellable) {
+            repository.commitCatalogSnapshot(
+                serverId = account.id,
+                artists = artists,
+                albums = albumPage,
+                tracks = tracks,
+                genres = genres,
+                playlists = playlists,
+                account = account,
+                favoriteTrackIds = starredIds,
+            )
+            registry.registerResolved(endpoint)
+            ConnectionOutcome.Success(account.id, tracks.size)
         }
-        // 登记当前真正可用的客户端 → 后续 stream/download/cover/lyrics/star 全走它。
-        registry.registerResolved(endpoint)
-        return ConnectionOutcome.Success(account.id, tracks.size)
     }
 
     private suspend fun <T> optionalRequest(block: suspend () -> T): Result<T> =
@@ -560,16 +534,20 @@ class ProductionServerConnector(
     }
 
     /** 重新同步：沿用注册表中当前选中端点（外网路由同样生效）。 */
-    suspend fun resync(account: ServerAccount): ConnectionOutcome {
-        val endpoint = registry.resolve(account.id) ?: runCatching {
-            registry.makeInternalEndpoint(account).also { registry.registerResolved(it) }
-        }.getOrNull() ?: return ConnectionOutcome.Failed("服务器尚未连接")
-        return try {
-            syncOnEndpoint(endpoint, account)
+    suspend fun resync(account: ServerAccount): ConnectionOutcome = accountMutation.withLock {
+        val currentAccount = repository.server(account.id)
+            ?: return@withLock ConnectionOutcome.Failed("服务器尚未连接")
+        val endpoint = registry.resolve(currentAccount.id) ?: runCatching {
+            registry.makeInternalEndpoint(currentAccount).also { registry.registerResolved(it) }
+        }.getOrNull() ?: return@withLock ConnectionOutcome.Failed("服务器尚未连接")
+        try {
+            syncOnEndpoint(endpoint, currentAccount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             ConnectionOutcome.Failed("同步失败：${e.message ?: "未知错误"}")
+        } finally {
+            _stage.value = ConnectionStage.Done
         }
     }
 
@@ -578,34 +556,10 @@ class ProductionServerConnector(
      * 不触远端 Navidrome。active server 切换由调用方（UI/组合根）负责。
      */
     suspend fun forgetServer(serverId: ServerId) {
-        registry.remove(serverId)
-        repository.deleteServer(serverId)
-        runCatching { vault.delete(credentialReferenceFor(serverId)) }
-    }
-
-    // ------------------------------------------------------------------ 补偿
-
-    /**
-     * 失败补偿（尽力恢复，恢复动作失败只记日志不掩盖原始错误）：
-     * 1. 恢复 catalog：有旧账户 → 还原；无旧账户（本次新增失败）→ purge 该 server 残留，
-     *    不留 orphan server / 半同步目录；
-     * 2. 恢复凭据：有 previousSecret → 写回；全新 reference → delete。
-     */
-    private suspend fun rollback(
-        serverId: ServerId,
-        credentialRef: String,
-        previousSecret: String?,
-        previousAccount: ServerAccount?,
-    ) {
-        if (previousAccount != null) {
-            runCatching { repository.upsertServer(previousAccount) }
-        } else {
-            runCatching { repository.deleteServer(serverId) }
-        }
-        if (previousSecret != null) {
-            runCatching { vault.store(credentialRef, previousSecret) }
-        } else {
-            runCatching { vault.delete(credentialRef) }
+        accountMutation.withLock {
+            repository.deleteServer(serverId)
+            registry.remove(serverId)
+            runCatching { vault.delete(credentialReferenceFor(serverId)) }
         }
     }
 

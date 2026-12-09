@@ -681,7 +681,7 @@ class AssistantCoordinator(
 
     companion object {
         private val instructionalQuestion = Regex("怎么|如何|怎样|是什么|how to|how do|what does")
-        private val compoundRequest = Regex("然后|之后|接着|同时|分别|以及|和|、|另外|并且|并播放|再播|再将|再把|两次|三次|\\band\\b|\\bthen\\b|after that|twice")
+        private val compoundRequest = Regex("然后|之后|接着|同时|分别|以及|和|、|另外|并(?:且|播放|解释|说明|推荐|列出|告诉|总结|介绍|查询|展示)|再播|再将|再把|两次|三次|\\band\\b|\\bthen\\b|after that|twice")
         private val readRequest = Regex(
             "正在播放什么|我的收藏|当前队列|播放队列|(?:列出|查看|查找|搜索|查询|推荐|有哪些).*(?:歌曲|专辑|歌单|曲库|音乐库|歌手|歌词)|" +
                 "list (?:my )?(?:songs|tracks|playlists)|search (?:my library|for (?:a song|a track))|now playing",

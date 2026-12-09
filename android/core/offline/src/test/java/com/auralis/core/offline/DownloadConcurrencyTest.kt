@@ -2,9 +2,12 @@
 package com.auralis.core.offline
 
 import com.auralis.core.domain.DownloadStatus
+import com.auralis.core.domain.Track
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
@@ -144,4 +147,30 @@ class DownloadConcurrencyTest : OfflineTestBase() {
         // 2MB / 8KB ≈ 256 个 buffer；节流后写库次数应明显少于 buffer 数。
         assertTrue("写库次数应远小于 buffer 数（实际 ${repo.writes}）", repo.writes < 200)
     }
+
+    @Test
+    fun distinctRemoteIdsHaveDistinctOfflineFiles() = runBlocking {
+        server.enqueue(MockResponse().setBody("first song audio"))
+        server.enqueue(MockResponse().setBody("second song audio"))
+        val first = track(id = "disc:one")
+        val second = track(id = "disc_one")
+        check(first.globalId != second.globalId)
+        suspend fun waitForDownload(track: Track) {
+            withTimeout(5_000) {
+                repo.observeAll(null).first { records ->
+                    records.any { it.globalId == track.globalId && it.status == DownloadStatus.Downloaded }
+                }
+            }
+        }
+        manager.enqueue(first)
+        waitForDownload(first)
+        val firstPath = requireNotNull(manager.localCachePath(first.globalId))
+        assertEquals("first song audio", File(firstPath).readText())
+        manager.enqueue(second)
+        waitForDownload(second)
+        val secondPath = requireNotNull(manager.localCachePath(second.globalId))
+        assertTrue("Independent downloads must use independent files", firstPath != secondPath)
+        assertEquals("first song audio", File(firstPath).readText())
+    }
+
 }

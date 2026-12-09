@@ -211,11 +211,9 @@ class OpenSubsonicClient(
         request(OpenSubsonicEndpoint.GetMusicFolders).musicFolders?.musicFolder.orEmpty()
 
     suspend fun artists(): List<Artist> {
-        val response = request(OpenSubsonicEndpoint.GetArtists)
-        return response.artists?.index
-            ?.flatMap { it.artist }
-            ?.map { OpenSubsonicMapper.artist(it, serverId) }
-            .orEmpty()
+        val artists = request(OpenSubsonicEndpoint.GetArtists).artists
+            ?: throw OpenSubsonicException(OpenSubsonicError.InvalidResponse("Missing artists payload"))
+        return artists.index.flatMap { it.artist }.map { OpenSubsonicMapper.artist(it, serverId) }
     }
 
     suspend fun albums(offset: Int, size: Int = DEFAULT_ALBUM_PAGE_SIZE): List<Album> {
@@ -223,7 +221,9 @@ class OpenSubsonicClient(
             OpenSubsonicEndpoint.GetAlbumList2,
             listOf("type" to "alphabeticalByName", "offset" to offset.toString(), "size" to size.toString()),
         )
-        return response.albumList2?.album?.map { OpenSubsonicMapper.album(it, serverId) }.orEmpty()
+        val albums = response.albumList2
+            ?: throw OpenSubsonicException(OpenSubsonicError.InvalidResponse("Missing albumList2 payload"))
+        return albums.album.map { OpenSubsonicMapper.album(it, serverId) }
     }
 
     suspend fun album(id: String): AlbumDetail? = request(
@@ -241,10 +241,11 @@ class OpenSubsonicClient(
             OpenSubsonicMapper.track(it, serverId)
         }
 
-    suspend fun genres(): List<Genre> =
-        request(OpenSubsonicEndpoint.GetGenres).genres?.genre?.map {
-            OpenSubsonicMapper.genre(it, serverId)
-        }.orEmpty()
+    suspend fun genres(): List<Genre> {
+        val genres = request(OpenSubsonicEndpoint.GetGenres).genres
+            ?: throw OpenSubsonicException(OpenSubsonicError.InvalidResponse("Missing genres payload"))
+        return genres.genre.map { OpenSubsonicMapper.genre(it, serverId) }
+    }
 
     suspend fun randomSongs(size: Int = 50): List<Track> =
         request(OpenSubsonicEndpoint.GetRandomSongs, listOf("size" to size.toString()))
@@ -252,7 +253,8 @@ class OpenSubsonicClient(
 
     /** 收藏（starred2）。返回曲目 / 专辑 / 艺术家三组。 */
     suspend fun starred(): StarredContainer =
-        request(OpenSubsonicEndpoint.GetStarred2).starred2 ?: StarredContainer()
+        request(OpenSubsonicEndpoint.GetStarred2).starred2
+            ?: throw OpenSubsonicException(OpenSubsonicError.InvalidResponse("Missing starred2 payload"))
 
     suspend fun search(
         query: String,
@@ -271,10 +273,12 @@ class OpenSubsonicClient(
 
     // ---------------------------------------------------------------- playlists
 
+    private suspend fun playlistList(): List<PlaylistDto> =
+        (request(OpenSubsonicEndpoint.GetPlaylists).playlists
+            ?: throw OpenSubsonicException(OpenSubsonicError.InvalidResponse("Missing playlists payload"))).playlist
+
     suspend fun playlists(): List<Playlist> =
-        request(OpenSubsonicEndpoint.GetPlaylists).playlists?.playlist?.map {
-            OpenSubsonicMapper.playlist(it, serverId)
-        }.orEmpty()
+        playlistList().map { OpenSubsonicMapper.playlist(it, serverId) }
 
     suspend fun playlist(id: String): Playlist? =
         request(OpenSubsonicEndpoint.GetPlaylist, listOf("id" to id)).playlist?.let {
@@ -282,11 +286,8 @@ class OpenSubsonicClient(
         }
 
     /** Used to verify deletion. A missing list payload cannot prove absence. */
-    suspend fun hasPlaylist(id: String): Boolean {
-        val playlists = request(OpenSubsonicEndpoint.GetPlaylists).playlists
-            ?: throw OpenSubsonicException(OpenSubsonicError.InvalidResponse("Missing playlists payload"))
-        return playlists.playlist.any { it.id?.value == id }
-    }
+    suspend fun hasPlaylist(id: String): Boolean =
+        playlistList().any { it.id?.value == id }
 
     suspend fun createPlaylist(name: String, trackIds: List<String>): PlaylistId? {
         val params = mutableListOf("name" to name)
