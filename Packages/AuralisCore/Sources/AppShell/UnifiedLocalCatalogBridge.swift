@@ -18,38 +18,8 @@ enum UnifiedLocalCatalogBridge {
         let snapshot = makeSnapshot(tracks: tracks, lyrics: lyrics)
         let model = AuralisAppModel.shared
 
-        // Genre has no source identity in the Swift domain model. Remove the previous local
-        // contribution before replacing the overlay so repeated rescans cannot accumulate counts.
-        let current = model.libraryStore.catalog
-        let remoteGenres = LocalCatalogOverlay.removingLocalGenreContribution(
-            from: current.genres,
-            previousLocal: previous
-        )
-        let remoteArtists = current.artists.filter { $0.serverID != LocalCatalogOverlay.localServerID }
-        let remoteAlbums = current.albums.filter { $0.serverID != LocalCatalogOverlay.localServerID }
-        let remoteTracks = current.tracks.filter { $0.serverID != LocalCatalogOverlay.localServerID }
-
-        // Lyrics use TrackID as the key and do not carry a source namespace themselves. Remove the
-        // previous local-track contribution explicitly before the replacement snapshot is merged.
-        let previousLocalTrackIDs = Set(previous.tracks.map(\.id))
-        var remoteLyrics = current.lyrics
-        for trackID in previousLocalTrackIDs {
-            remoteLyrics[trackID] = nil
-        }
-
         LocalCatalogOverlay.replace(with: snapshot)
-        model.libraryStore.catalog = LibraryCatalog(
-            account: current.account,
-            artists: remoteArtists,
-            albums: remoteAlbums,
-            tracks: remoteTracks,
-            genres: remoteGenres,
-            playlists: current.playlists,
-            history: current.history,
-            downloads: current.downloads,
-            lyrics: remoteLyrics,
-            recommendations: current.recommendations
-        )
+        model.refreshLocalCatalogOverlay(previous: previous)
 
         // The Agent catalog is transactional. A failed local reindex leaves the previous local
         // snapshot intact in SQLite; the UI overlay above still remains immediately usable.

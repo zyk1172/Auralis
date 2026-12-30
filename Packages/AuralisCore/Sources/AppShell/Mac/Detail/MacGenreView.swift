@@ -42,7 +42,7 @@ struct MacGenreView: View {
                         Text(String(localized: "专辑", bundle: .module))
                             .font(.system(size: MacUIVisualTokens.Typography.sectionTitle, weight: .bold))
                         LazyVGrid(columns: columns, spacing: 24) {
-                            ForEach(albums) { album in
+                            ForEach(albums, id: \.globalID) { album in
                                 MacAlbumTile(
                                     album: album,
                                     theme: theme,

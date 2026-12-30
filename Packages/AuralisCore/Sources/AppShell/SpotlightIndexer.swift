@@ -78,6 +78,16 @@ public enum SpotlightIndexer {
         #endif
     }
 
+    static func remove(tracks: [Track], albums: [Album], artists: [Artist], playlists: [Playlist]) {
+        #if os(iOS)
+        let ids = tracks.map { "auralis://track/\($0.globalID)" }
+            + albums.map { "auralis://album/\($0.globalID)" }
+            + artists.map { "auralis://artist/\($0.globalID)" }
+            + playlists.map { "auralis://playlist/\($0.globalID)" }
+        if !ids.isEmpty { CSSearchableIndex.default().deleteSearchableItems(withIdentifiers: ids) { _ in } }
+        #endif
+    }
+
     /// 清除全部 Spotlight 条目（移除服务器或退出时调用）。
     public static func clearAll() {
         #if os(iOS)

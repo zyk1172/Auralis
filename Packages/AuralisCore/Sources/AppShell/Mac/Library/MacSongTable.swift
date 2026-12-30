@@ -244,6 +244,7 @@ private struct MacSongTitleCell: View {
                     artworkKey: track.artworkKey,
                     colors: theme.colorTokens,
                     size: 34,
+                    serverID: track.serverID,
                     cornerRadius: 4
                 )
                 .accessibilityHidden(true)
@@ -259,6 +260,9 @@ private struct MacSongTitleCell: View {
                     .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? theme.colorTokens.accent.color : Color.primary)
                     .lineLimit(1)
+                if let source = model.sourceLabel(for: track.serverID) {
+                    Text(source).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
                 if model.isDownloaded(track) {
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.caption2)

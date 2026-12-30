@@ -69,6 +69,7 @@ struct MacArtistsView: View {
                                 artworkKey: artist.artworkKey,
                                 colors: theme.colorTokens,
                                 size: 28,
+                                serverID: artist.serverID,
                                 cornerRadius: 14
                             )
                             .accessibilityHidden(true)

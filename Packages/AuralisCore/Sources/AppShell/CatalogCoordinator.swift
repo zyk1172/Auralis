@@ -46,6 +46,13 @@ public final class CatalogCoordinator: ObservableObject {
     private var synchronizer: LibrarySynchronizer?
     private var syncTask: Task<Void, Never>?
     private var syncingServerID: ServerID?
+    private struct SyncRequest {
+        let serverID: ServerID
+        let mode: LibrarySyncMode
+        let skipIfUpToDate: Bool
+    }
+    private var pendingSyncs: [SyncRequest] = []
+    private var disabledServerIDs: Set<ServerID> = []
     private let now: @Sendable () -> Date
 
     /// Foreground transitions are frequent (Control Center, calls, permission sheets). A recent
@@ -116,6 +123,7 @@ public final class CatalogCoordinator: ObservableObject {
 
     /// 连接成功后登记服务器，并决定首次全量还是增量同步。
     public func registerAndSync(account: ServerAccount) async {
+        guard !disabledServerIDs.contains(account.id) else { return }
         try? await store.upsertServer(account)
         let status = await currentStatus(for: account.id)
         // 同步元数据可能来自旧版本而缺失，但 SQLite 里已经有完整歌曲元数据。
@@ -147,7 +155,6 @@ public final class CatalogCoordinator: ObservableObject {
 
     /// 后台刷新入口（iOS BGAppRefresh / macOS 定时器都可调用）。
     public func backgroundRefresh(serverID: ServerID) async {
-        guard syncTask == nil else { return }
         let status = await currentStatus(for: serverID)
         let localTrackCount = (try? await store.trackCount(serverID: serverID)) ?? 0
         if localTrackCount > 0, isInsideForegroundCooldown(status) {
@@ -155,7 +162,10 @@ public final class CatalogCoordinator: ObservableObject {
             return
         }
         startSync(serverID: serverID, mode: .incremental, skipIfUpToDate: true)
-        await syncTask?.value
+        while syncingServerID == serverID || pendingSyncs.contains(where: { $0.serverID == serverID }) {
+            guard let task = syncTask, !Task.isCancelled else { return }
+            await task.value
+        }
     }
 
     /// 同步失败后的重试。
@@ -164,6 +174,11 @@ public final class CatalogCoordinator: ObservableObject {
     }
 
     public func cancelSync() {
+        pendingSyncs.removeAll()
+        cancelRunningSync()
+    }
+
+    private func cancelRunningSync() {
         guard let serverID = syncingServerID, let synchronizer else {
             syncTask?.cancel()
             return
@@ -172,8 +187,28 @@ public final class CatalogCoordinator: ObservableObject {
         syncTask?.cancel()
     }
 
+    func enableSync(serverID: ServerID) {
+        disabledServerIDs.remove(serverID)
+    }
+
+    func disableSync(serverID: ServerID) {
+        disabledServerIDs.insert(serverID)
+        pendingSyncs.removeAll { $0.serverID == serverID }
+        if syncingServerID == serverID { cancelRunningSync() }
+    }
+
     private func startSync(serverID: ServerID, mode: LibrarySyncMode, skipIfUpToDate: Bool = false) {
-        guard syncTask == nil else { return }
+        guard !disabledServerIDs.contains(serverID) else { return }
+        if let syncTask {
+            if syncingServerID == serverID, !syncTask.isCancelled, skipIfUpToDate { return }
+            let request = SyncRequest(serverID: serverID, mode: mode, skipIfUpToDate: skipIfUpToDate)
+            if let index = pendingSyncs.firstIndex(where: { $0.serverID == serverID }) {
+                if !skipIfUpToDate { pendingSyncs[index] = request }
+            } else {
+                pendingSyncs.append(request)
+            }
+            return
+        }
         syncingServerID = serverID
         phase = .running(
             stage: mode == .full
@@ -201,6 +236,10 @@ public final class CatalogCoordinator: ObservableObject {
                 )
                 self.syncTask = nil
                 self.syncingServerID = nil
+                if !self.pendingSyncs.isEmpty {
+                    let next = self.pendingSyncs.removeFirst()
+                    self.startSync(serverID: next.serverID, mode: next.mode, skipIfUpToDate: next.skipIfUpToDate)
+                }
             }
             var effectiveMode = mode
             var observedProbe: LibraryRevisionProbe?
@@ -327,13 +366,15 @@ public final class CatalogCoordinator: ObservableObject {
     /// 删除服务器：清理本地目录、下载与会话关联，以及该服务器的磁盘缓存
     /// （音频 / 歌词含负缓存），不触碰 NAS / 远端数据。
     public func purgeLocalData(serverID: ServerID) async {
+        disableSync(serverID: serverID)
+        if syncingServerID == serverID { await syncTask?.value }
         try? await store.purgeServer(serverID)
         // P0-1 / P0-2 / P2-16：按 serverID 清理音频与歌词缓存（含负缓存），
         // 避免移除服务器后残留离线文件/负缓存被新服务器误用。
         await trackCache.removeAll(forServer: serverID)
         await lyricsCache.removeAll(forServer: serverID)
         await refreshStatuses()
-        phase = .idle
+        if syncTask == nil { phase = .idle }
     }
 
     // MARK: - Helpers

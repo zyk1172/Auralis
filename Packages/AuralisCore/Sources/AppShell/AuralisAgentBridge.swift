@@ -29,6 +29,10 @@ public final class AuralisAgentBridge: AgentBridge {
         get async { model.catalog.activeServerID }
     }
 
+    public var enabledServerIDs: Set<ServerID>? {
+        get async { model.catalog.enabledServerIDs }
+    }
+
     public func currentTrack() async -> Track? {
         model.currentTrack.id.rawValue == "placeholder" ? nil : model.currentTrack
     }
@@ -60,9 +64,9 @@ public final class AuralisAgentBridge: AgentBridge {
     }
 
     private func startServerTrack(_ id: GlobalID) async -> AgentMutationResult {
-        guard model.catalog.activeServerID == id.serverID,
+        guard model.catalog.isServerEnabled(id.serverID),
               let track = await coordinator.serverTrack(serverID: id.serverID, id: TrackID(rawValue: id.remoteID)),
-              model.catalog.activeServerID == id.serverID else {
+              model.catalog.isServerEnabled(id.serverID) else {
             return .failed("本地和当前服务器都未找到可播放的歌曲")
         }
         return await startPlayback(track, summary: "已开始播放服务器曲目")
@@ -379,10 +383,11 @@ public final class AuralisAgentBridge: AgentBridge {
     public func saveQueueAsPlaylist(name: String) async -> AgentMutationResult {
         let tracks = model.logicalQueueTracks
         guard !tracks.isEmpty else { return .failed("队列为空，未创建歌单") }
-        guard let server = model.catalog.activeServerID, tracks.allSatisfy({ $0.serverID == server }) else {
+        guard let server = tracks.first?.serverID, model.catalog.isServerEnabled(server),
+              tracks.allSatisfy({ $0.serverID == server }) else {
             return .failed("队列中的歌曲须属于当前服务器，未创建歌单")
         }
-        return await createVerifiedPlaylist(name, tracks: tracks.map(\.id), summary: "已将队列保存为歌单")
+        return await createVerifiedPlaylist(name, tracks: tracks.map(\.id), serverID: server, summary: "已将队列保存为歌单")
     }
 
     private func trackIdentity(_ track: Track) -> GlobalID {
@@ -409,12 +414,14 @@ public final class AuralisAgentBridge: AgentBridge {
         return (result.verifiedPlaylist.map { GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue) }, result)
     }
 
-    private func createVerifiedPlaylist(_ name: String, tracks: [TrackID], summary: String) async -> AgentMutationResult {
+    private func createVerifiedPlaylist(_ name: String, tracks: [TrackID], serverID target: ServerID? = nil, summary: String) async -> AgentMutationResult {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return .failed("歌单名称不能为空") }
-        guard let serverID = model.catalog.activeServerID else { return .failed("当前没有可写入歌单的服务器") }
+        guard let serverID = target ?? model.catalog.activeServerID, model.catalog.isServerEnabled(serverID) else {
+            return .failed("当前没有可写入歌单的服务器")
+        }
         guard permitsMutationCommit else { return revokedMutationResult }
-        guard let created = await model.createPlaylist(named: name, trackIDs: tracks) else {
+        guard let created = await model.createPlaylist(named: name, trackIDs: tracks, serverID: serverID) else {
             return .indeterminate("服务器未返回可核验的新歌单，请先查询服务器歌单。")
         }
         let id = GlobalID(serverID: serverID, remoteID: created.id.rawValue)
@@ -426,7 +433,7 @@ public final class AuralisAgentBridge: AgentBridge {
         guard !name.isEmpty else { return .failed("歌单名称不能为空") }
         guard editablePlaylist(globalID) != nil else { return .failed("当前服务器上找不到可编辑的歌单") }
         guard permitsMutationCommit else { return revokedMutationResult }
-        _ = await model.renamePlaylist(id: PlaylistID(rawValue: globalID.remoteID), to: name)
+        _ = await model.renamePlaylist(globalID: globalID, to: name)
         return await confirmPlaylist(globalID, name: name, summary: "已重命名歌单")
     }
 
@@ -477,16 +484,16 @@ public final class AuralisAgentBridge: AgentBridge {
 
     public func duplicatePlaylist(playlistGID: GlobalID) async -> AgentMutationResult {
         guard let source = try? await model.fetchPlaylistSnapshot(playlistGID),
-              model.catalog.activeServerID == source.serverID else {
+              model.catalog.isServerEnabled(source.serverID) else {
             return .failed("无法在当前服务器读取源歌单，未创建副本")
         }
         return await createVerifiedPlaylist(
-            String(localized: "\(source.name) 副本", bundle: .module), tracks: source.trackIDs, summary: "已复制歌单"
+            String(localized: "\(source.name) 副本", bundle: .module), tracks: source.trackIDs, serverID: source.serverID, summary: "已复制歌单"
         )
     }
 
     public func mergePlaylists(sourceGIDs: [GlobalID], into name: String) async -> AgentMutationResult {
-        guard let server = model.catalog.activeServerID, !sourceGIDs.isEmpty,
+        guard let server = sourceGIDs.first?.serverID, model.catalog.isServerEnabled(server),
               sourceGIDs.allSatisfy({ $0.serverID == server }) else {
             return .failed("合并需要当前服务器上的源歌单")
         }
@@ -498,10 +505,10 @@ public final class AuralisAgentBridge: AgentBridge {
             }
             for track in source.trackIDs where seen.insert(track).inserted { tracks.append(track) }
         }
-        guard model.catalog.activeServerID == server else {
+        guard model.catalog.isServerEnabled(server) else {
             return .failed("读取源歌单期间已切换服务器，未创建合并歌单")
         }
-        return await createVerifiedPlaylist(name, tracks: tracks, summary: "已合并歌单")
+        return await createVerifiedPlaylist(name, tracks: tracks, serverID: server, summary: "已合并歌单")
     }
 
     public func deletePlaylist(globalID: GlobalID) async -> AgentMutationResult {
@@ -517,7 +524,7 @@ public final class AuralisAgentBridge: AgentBridge {
     }
 
     private func editablePlaylist(_ id: GlobalID) -> Playlist? {
-        guard model.catalog.activeServerID == id.serverID else { return nil }
+        guard model.catalog.isServerEnabled(id.serverID) else { return nil }
         return model.catalog.playlists.first { $0.serverID == id.serverID && $0.id.rawValue == id.remoteID && !$0.isReadOnly }
     }
 
@@ -552,25 +559,25 @@ public final class AuralisAgentBridge: AgentBridge {
 
     public func favoriteAlbum(globalID: GlobalID) async -> AgentMutationResult {
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.setAlbumFavorite(id: AlbumID(rawValue: globalID.remoteID), isFavorite: true)
+        return await model.setAlbumFavorite(globalID: globalID, isFavorite: true)
             ? .confirmed("已收藏专辑") : .failed("服务器未确认收藏专辑")
     }
 
     public func unfavoriteAlbum(globalID: GlobalID) async -> AgentMutationResult {
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.setAlbumFavorite(id: AlbumID(rawValue: globalID.remoteID), isFavorite: false)
+        return await model.setAlbumFavorite(globalID: globalID, isFavorite: false)
             ? .confirmed("已取消收藏专辑") : .failed("服务器未确认取消收藏专辑")
     }
 
     public func favoriteArtist(globalID: GlobalID) async -> AgentMutationResult {
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.setArtistFavorite(id: ArtistID(rawValue: globalID.remoteID), isFavorite: true)
+        return await model.setArtistFavorite(globalID: globalID, isFavorite: true)
             ? .confirmed("已收藏艺术家") : .failed("服务器未确认收藏艺术家")
     }
 
     public func unfavoriteArtist(globalID: GlobalID) async -> AgentMutationResult {
         guard permitsMutationCommit else { return revokedMutationResult }
-        return await model.setArtistFavorite(id: ArtistID(rawValue: globalID.remoteID), isFavorite: false)
+        return await model.setArtistFavorite(globalID: globalID, isFavorite: false)
             ? .confirmed("已取消收藏艺术家") : .failed("服务器未确认取消收藏艺术家")
     }
 
@@ -630,9 +637,9 @@ public final class AuralisAgentBridge: AgentBridge {
     }
 
     public func refreshLibrary() async -> AgentMutationResult {
-        guard let serverID = model.catalog.activeServerID else { return .failed("当前未连接服务器，未启动同步") }
+        guard model.catalog.isConnected else { return .failed("当前未连接服务器，未启动同步") }
         guard permitsMutationCommit else { return revokedMutationResult }
-        coordinator.manualRefresh(serverID: serverID)
+        model.requestManualLibrarySync()
         return .confirmed("已启动音乐库后台同步，可稍后查询进度")
     }
 
@@ -647,10 +654,6 @@ public final class AuralisAgentBridge: AgentBridge {
             return .failed("服务器不存在，未删除")
         }
         guard permitsMutationCommit else { return revokedMutationResult }
-        await coordinator.purgeLocalData(serverID: serverID)
-        guard permitsMutationCommit else {
-            return .indeterminate("服务器本地数据清理已开始，但运行已取消；请核验服务器列表")
-        }
         await model.removeServerLocally(serverID: serverID)
         let exists = (try? await catalog.listServers())?.contains(where: { $0.id == serverID }) == true
         return exists
@@ -668,7 +671,8 @@ public final class AuralisAgentBridge: AgentBridge {
     /// 歌单解析：优先内存 catalog，未加载时从本地目录库（SQLite）按 GlobalID 还原。
     /// 修复「Agent 在歌单未进内存 catalog 时添加歌曲静默失败」的问题。
     private func playlistValue(_ gid: GlobalID) async -> Playlist? {
-        if let existing = model.catalog.playlists.first(where: { $0.id.rawValue == gid.remoteID }) {
+        guard model.catalog.isServerEnabled(gid.serverID) else { return nil }
+        if let existing = model.catalog.playlists.first(where: { $0.globalID == gid }) {
             return existing
         }
         guard let summary = (try? await catalog.listPlaylists())?.first(where: { $0.globalID == gid }) else {
@@ -685,6 +689,7 @@ public final class AuralisAgentBridge: AgentBridge {
     /// 曲目解析：先内存 catalog，未命中再从本地目录库按 GlobalID 取（Agent 查询到的曲目）。
     /// 必须同时匹配 serverID 与 remoteID，禁止退化成 TrackID 查找。
     private func resolveTrackAnywhere(_ globalID: GlobalID) async -> Track? {
+        guard model.canUseSource(globalID.serverID) else { return nil }
         if let track = model.catalog.tracks.first(where: {
             $0.serverID == globalID.serverID && $0.id.rawValue == globalID.remoteID
         }) {
@@ -698,6 +703,7 @@ public final class AuralisAgentBridge: AgentBridge {
     /// are preserved; a nil result means at least one ID was not resolvable.
     private func resolveTracksAnywhere(_ globalIDs: [GlobalID]) async -> [Track]? {
         guard !globalIDs.isEmpty else { return [] }
+        guard globalIDs.allSatisfy({ model.canUseSource($0.serverID) }) else { return nil }
 
         var byGlobalID: [String: Track] = [:]
         for track in model.catalog.tracks {

@@ -72,7 +72,7 @@ struct MacSearchView: View {
             // 进入 Search 页（含 ⌘F）时聚焦搜索框。
             searchFocused = true
         }
-        .task(id: trimmedQuery) { await runSearch() }
+        .task(id: SearchScope(query: trimmedQuery, servers: model.catalog.enabledServerIDs)) { await runSearch() }
         .onReceive(NotificationCenter.default.publisher(for: MacCommand.search)) { _ in
             // 已在搜索页时再次按 ⌘F：重新聚焦搜索框。
             searchFocused = true
@@ -117,7 +117,7 @@ struct MacSearchView: View {
                                     onNavigate(.artist(artist))
                                 } label: {
                                     HStack(spacing: 10) {
-                                        ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 40, cornerRadius: 20)
+                                        ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 40, serverID: artist.serverID, cornerRadius: 20)
                                         Text(artist.name).lineLimit(1)
                                     }
                                     .contentShape(Rectangle())
@@ -131,7 +131,7 @@ struct MacSearchView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         sectionTitle(String(localized: "常用歌单", bundle: .module))
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 240), spacing: 16)], alignment: .leading) {
-                            ForEach(model.catalog.playlists.prefix(6)) { playlist in
+                            ForEach(model.catalog.playlists.prefix(6), id: \.globalID) { playlist in
                                 Button {
                                     onNavigate(.playlist(playlist))
                                 } label: {
@@ -163,6 +163,11 @@ struct MacSearchView: View {
 
     // MARK: - 搜索
 
+    private struct SearchScope: Equatable {
+        let query: String
+        let servers: Set<ServerID>
+    }
+
     private func runSearch() async {
         let q = trimmedQuery
         guard !q.isEmpty else {
@@ -175,9 +180,9 @@ struct MacSearchView: View {
         try? await Task.sleep(nanoseconds: 200_000_000)
         guard !Task.isCancelled else { return }
         let store = model.catalogCoordinator.store
-        let serverID = model.catalog.activeServerID
-        let catalogResults = try? await store.unifiedSearchAll(query: q, activeServerID: serverID)
-        guard !Task.isCancelled else { return }
+        let sourceIDs = model.catalog.enabledServerIDs
+        let catalogResults = try? await store.unifiedSearchAll(query: q, enabledServerIDs: sourceIDs)
+        guard !Task.isCancelled, sourceIDs == model.catalog.enabledServerIDs else { return }
         tracks = catalogResults?.tracks ?? []
         albums = catalogResults?.albums ?? []
         artists = catalogResults?.artists ?? []
@@ -222,7 +227,7 @@ struct MacSearchView: View {
                 if !playlists.isEmpty {
                     sectionTitle(String(localized: "歌单（\(playlists.count)）", bundle: .module))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 240), spacing: 16)], alignment: .leading) {
-                        ForEach(playlists.prefix(8)) { playlist in
+                        ForEach(playlists.prefix(8), id: \.globalID) { playlist in
                             Button {
                                 onNavigate(.playlist(playlist))
                             } label: {
@@ -250,7 +255,7 @@ struct MacSearchView: View {
                 model.playQueue([resolved])
             } label: {
                 HStack(spacing: 12) {
-                    ArtworkView(title: summary.albumTitle, artworkKey: resolved.artworkKey, colors: theme.colorTokens, size: 40, cornerRadius: 6)
+                    ArtworkView(title: summary.albumTitle, artworkKey: resolved.artworkKey, colors: theme.colorTokens, size: 40, serverID: resolved.serverID, cornerRadius: 6)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(summary.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
@@ -309,7 +314,7 @@ struct MacSearchView: View {
                 onNavigate(.artist(artist))
             } label: {
                 HStack(spacing: 10) {
-                    ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 44, cornerRadius: 22)
+                    ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 44, serverID: artist.serverID, cornerRadius: 22)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(artist.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                         Text(String(localized: "\(artist.albumCount) 张专辑", bundle: .module))

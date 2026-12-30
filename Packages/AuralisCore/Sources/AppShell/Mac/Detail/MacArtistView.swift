@@ -156,11 +156,11 @@ struct MacArtistView: View {
     private var mosaic: some View {
         let reps = Array(artistAlbums.prefix(4))
         if let key = artist.artworkKey {
-            ArtworkView(title: artist.name, artworkKey: key, colors: theme.colorTokens, size: 200, cornerRadius: 100)
+            ArtworkView(title: artist.name, artworkKey: key, colors: theme.colorTokens, size: 200, serverID: artist.serverID, cornerRadius: 100)
         } else if reps.count == 4 {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
                 ForEach(reps, id: \.macGlobalID) { album in
-                    ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: 96, cornerRadius: 8)
+                    ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: 96, serverID: album.serverID, cornerRadius: 8)
                 }
             }
             .frame(width: 196, height: 196)

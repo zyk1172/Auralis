@@ -343,6 +343,7 @@ public protocol AgentBridge: Sendable {
     /// 全部方法都是 async：桥接实现通常运行在 @MainActor（播放器状态所在），
     /// 用 async 让跨隔离域调用在 Swift 6 严格并发下保持安全。
     var activeServerID: ServerID? { get async }
+    var enabledServerIDs: Set<ServerID>? { get async }
     func currentTrack() async -> Track?
     func currentQueue() async -> [Track]
     /// 某首歌的歌词真实状态（有/无/未确认）；默认 unknown，测试桥接可覆盖。
@@ -422,6 +423,8 @@ public protocol AgentBridge: Sendable {
 }
 
 public extension AgentBridge {
+    var enabledServerIDs: Set<ServerID>? { get async { nil } }
+
     func serverSearch(query: String, limit: Int) async -> [Track] { [] }
     func playServerTrack(globalID: GlobalID) async -> Bool { false }
     func playTrackWithReceipt(globalID: GlobalID) async -> AgentMutationResult {

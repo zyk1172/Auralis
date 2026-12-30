@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import DesignSystem
 import Domain
+import LocalCatalog
 import SwiftUI
 import ThemeEngine
 
@@ -250,7 +251,7 @@ struct HomeView: View {
             if !tracks.isEmpty {
                 ArtworkShelf {
                     LazyHStack(spacing: HomeCardMetrics.spacing) {
-                        ForEach(tracks) { track in
+                        ForEach(tracks, id: \.globalID) { track in
                             Button {
                                 model.queue = tracks
                                 model.selectAndPlay(track)
@@ -278,13 +279,13 @@ struct HomeView: View {
             if !artists.isEmpty {
                 ArtworkShelf {
                     LazyHStack(spacing: HomeCardMetrics.spacing) {
-                        ForEach(artists) { artist in
+                        ForEach(artists, id: \.globalID) { artist in
                             Button {
                                 model.browseDestination = .artist(artist)
                             } label: {
                                 HomeArtistCard(
                                     artist: artist,
-                                    playCount: model.homeTopArtistPlayCounts[artist.id] ?? 0,
+                                    playCount: model.homePlayCount(for: artist),
                                     colors: colors
                                 )
                                 .frame(width: HomeCardMetrics.width, alignment: .leading)
@@ -312,13 +313,13 @@ struct HomeView: View {
             if !albums.isEmpty {
                 ArtworkShelf {
                     LazyHStack(spacing: HomeCardMetrics.spacing) {
-                        ForEach(albums) { album in
+                        ForEach(albums, id: \.globalID) { album in
                             Button {
                                 model.browseDestination = .album(album)
                             } label: {
                                 HomeAlbumCard(
                                     album: album,
-                                    playCount: model.homeTopAlbumPlayCounts[album.id] ?? 0,
+                                    playCount: model.homePlayCount(for: album),
                                     colors: colors
                                 )
                                 .frame(width: HomeCardMetrics.width, alignment: .leading)
@@ -496,7 +497,7 @@ private struct HomeTrackCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeCardMetrics.textSpacing) {
-            ArtworkView(title: track.albumTitle, artworkKey: track.artworkKey, colors: colors, size: HomeCardMetrics.width)
+            ArtworkView(title: track.albumTitle, artworkKey: track.artworkKey, colors: colors, size: HomeCardMetrics.width, serverID: track.serverID)
             Text(track.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(colors.primaryText.color)
@@ -520,7 +521,7 @@ private struct HomeArtistCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeCardMetrics.textSpacing) {
-            ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: colors, size: HomeCardMetrics.width)
+            ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: colors, size: HomeCardMetrics.width, serverID: artist.serverID)
             Text(artist.name)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(colors.primaryText.color)
@@ -544,7 +545,7 @@ private struct HomeAlbumCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeCardMetrics.textSpacing) {
-            ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: colors, size: HomeCardMetrics.width)
+            ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: colors, size: HomeCardMetrics.width, serverID: album.serverID)
             Text(album.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(colors.primaryText.color)

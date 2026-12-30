@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import DesignSystem
 import Domain
+import LocalCatalog
 import SwiftUI
 import ThemeEngine
 #if os(iOS)
@@ -62,6 +63,11 @@ struct SearchView: View {
         )
     }
 
+    private struct SearchScope: Equatable {
+        let query: String
+        let servers: Set<ServerID>
+    }
+
     var body: some View {
         let results = localResults()
         VStack(spacing: 0) {
@@ -83,7 +89,7 @@ struct SearchView: View {
                 reduceMotion: reduceMotion
             )
         }
-        .task(id: query) {
+        .task(id: SearchScope(query: query, servers: model.catalog.enabledServerIDs)) {
             // 新查询开始时立即取消/隐藏旧的在线结果；网络响应还会在 Model 层
             // 通过 generation + server 校验，双重防止 A 的迟到响应污染 B。
             model.clearServerSearch()
@@ -214,7 +220,7 @@ struct SearchView: View {
         List {
             if hasCurrentServerResults {
                 Section(String(localized: "服务器在线结果", bundle: .module)) {
-                    ForEach(model.serverSearchResults) { track in
+                    ForEach(model.serverSearchResults, id: \.globalID) { track in
                         Button {
                                 model.recordSearch(query)
                                 // 在线搜索结果形成自己的播放上下文，下一首按当前搜索结果推进。
@@ -230,7 +236,7 @@ struct SearchView: View {
             }
             if !results.songs.isEmpty {
                 Section(String(localized: "歌曲", bundle: .module)) {
-                    ForEach(results.songs) { track in
+                    ForEach(results.songs, id: \.globalID) { track in
                         Button {
                                 model.recordSearch(query)
                                 // 本地搜索结果同样建立队列上下文，避免播放页下一首无操作。
@@ -246,13 +252,13 @@ struct SearchView: View {
             }
             if !results.albums.isEmpty {
                 Section(String(localized: "专辑", bundle: .module)) {
-                    ForEach(results.albums) { album in
+                    ForEach(results.albums, id: \.globalID) { album in
                         Button {
                             model.recordSearch(query)
                             browseDestination = .album(album)
                         } label: {
                             HStack(spacing: AuralisSpacing.medium) {
-                                ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: 40, cornerRadius: 8)
+                                ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: 40, serverID: album.serverID, cornerRadius: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(album.title).font(.body).foregroundStyle(theme.colorTokens.primaryText.color).lineLimit(1)
                                     Text(album.artistName).font(.caption).foregroundStyle(theme.colorTokens.secondaryText.color).lineLimit(1)
@@ -271,7 +277,7 @@ struct SearchView: View {
             }
             if !results.artists.isEmpty {
                 Section(String(localized: "艺术家", bundle: .module)) {
-                    ForEach(results.artists) { artist in
+                    ForEach(results.artists, id: \.globalID) { artist in
                         Button {
                             model.recordSearch(query)
                             browseDestination = .artist(artist)
@@ -297,7 +303,7 @@ struct SearchView: View {
             }
             if !results.playlists.isEmpty {
                 Section(String(localized: "歌单", bundle: .module)) {
-                    ForEach(results.playlists) { playlist in
+                    ForEach(results.playlists, id: \.globalID) { playlist in
                         Button {
                             model.recordSearch(query)
                             browseDestination = .playlist(playlist)

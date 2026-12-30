@@ -380,7 +380,8 @@ func cardDirectPlayBypassesLLM() async throws {
 @MainActor
 func backgroundRestoreReplacesCatalog() async throws {
     let tracks = [makeTrack(remoteID: "remote-1", title: "First"), makeTrack(remoteID: "remote-2", title: "Second")]
-    let model = AuralisAppModel(connector: RestoringConnector(result: makeResult(tracks: tracks)), storeURL: temporaryCatalogURL())
+    let defaults = UserDefaults(suiteName: "auralis-background-restore-\(UUID().uuidString)")!
+    let model = AuralisAppModel(connector: RestoringConnector(result: makeResult(tracks: tracks)), defaults: defaults, storeURL: temporaryCatalogURL())
     #expect(model.catalog.tracks.isEmpty)
 
     await model.restorePersistedLibrary()
@@ -394,7 +395,8 @@ func backgroundRestoreReplacesCatalog() async throws {
 @MainActor
 func backgroundRestorePromptsSetupWhenEmpty() async throws {
     let tracks = [makeTrack(remoteID: "remote-1", title: "First")]
-    let model = AuralisAppModel(connector: NoRestoreConnector(result: makeResult(tracks: tracks)), storeURL: temporaryCatalogURL())
+    let defaults = UserDefaults(suiteName: "auralis-empty-restore-\(UUID().uuidString)")!
+    let model = AuralisAppModel(connector: NoRestoreConnector(result: makeResult(tracks: tracks)), defaults: defaults, storeURL: temporaryCatalogURL())
     #expect(model.shouldPresentServerSetup == false)
 
     await model.restorePersistedLibrary()

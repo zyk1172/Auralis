@@ -357,7 +357,7 @@ struct MacExpandedPlayerView: View {
 
     private func queueRow(_ queueTrack: Track, isCurrent: Bool, entryID: UUID) -> some View {
         HStack(spacing: 10) {
-            ArtworkView(title: queueTrack.albumTitle, artworkKey: queueTrack.artworkKey, colors: theme.colorTokens, size: 42, cornerRadius: 4)
+            ArtworkView(title: queueTrack.albumTitle, artworkKey: queueTrack.artworkKey, colors: theme.colorTokens, size: 42, serverID: queueTrack.serverID, cornerRadius: 4)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(queueTrack.title)

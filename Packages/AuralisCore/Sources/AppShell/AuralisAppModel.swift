@@ -645,6 +645,8 @@ public final class AuralisAppModel: ObservableObject {
         var position: TimeInterval
         var currentQueueIndex: Int?
         var updatedAt: Date
+        var currentGlobalID: String?
+        var queueGlobalIDs: [String]?
 
         init(
             currentTrackID: String?,
@@ -702,8 +704,20 @@ public final class AuralisAppModel: ObservableObject {
     public var homeTopArtists: [Artist] { homeStore.topArtists }
     public var homeTopAlbums: [Album] { homeStore.topAlbums }
     /// 常听艺术家 / 常听专辑的累计播放次数（供详情页显示「N 次播放」）。
-    public var homeTopArtistPlayCounts: [ArtistID: Int] { homeStore.artistPlayCounts }
-    public var homeTopAlbumPlayCounts: [AlbumID: Int] { homeStore.albumPlayCounts }
+    public var homeTopArtistPlayCounts: [ArtistID: Int] {
+        Dictionary(uniqueKeysWithValues: homeStore.artistPlayCounts.compactMap { id, count in
+            guard id.serverID == catalog.account.id else { return nil }
+            return (ArtistID(rawValue: id.remoteID), count)
+        })
+    }
+    public var homeTopAlbumPlayCounts: [AlbumID: Int] {
+        Dictionary(uniqueKeysWithValues: homeStore.albumPlayCounts.compactMap { id, count in
+            guard id.serverID == catalog.account.id else { return nil }
+            return (AlbumID(rawValue: id.remoteID), count)
+        })
+    }
+    func homePlayCount(for artist: Artist) -> Int { homeStore.artistPlayCounts[artist.globalID] ?? 0 }
+    func homePlayCount(for album: Album) -> Int { homeStore.albumPlayCounts[album.globalID] ?? 0 }
     /// 流派详情从服务器按需拉取的歌曲（本地按曲目标签筛选为空时回退到服务器）。
     public private(set) var genreTracks: [Track]? {
         get { libraryStore.genreTracks }
@@ -799,7 +813,6 @@ public final class AuralisAppModel: ObservableObject {
     private var applicationLaunchTask: Task<Void, Never>?
     /// 上一次 apply() 时的服务器 ID，用于判断是「同一台服务器的增量刷新」
     /// 还是「切换到另一台服务器」。只有后者才需要清空封面 / 歌词缓存。
-    private var appliedServerID: ServerID?
     private var progressTimer: Timer?
     private var lyricsInFlight: Set<GlobalID> = []
     private var lyricsUnavailable: Set<GlobalID> = []
@@ -903,6 +916,18 @@ public final class AuralisAppModel: ObservableObject {
     }
 
     /// 上次活跃服务器 ID（UserDefaults），用于冷启动与切换服务器时恢复正确的资料库。
+    private static let enabledServersKey = "auralis.enabledServers"
+    private var serverGenres: [ServerID: [Genre]] = [:]
+    private var serverConnectionDetails: [ServerID: ServerConnectionResultMetadata] = [:]
+    private var serverSelectionRevision: [ServerID: UUID] = [:]
+    private var loadedLyrics: [GlobalID: LyricsDocument] = [:]
+
+    private struct ServerConnectionResultMetadata {
+        let capabilities: ServerCapabilities
+        let type: String?
+        let version: String?
+    }
+
     private static let lastActiveServerKey = "auralis.lastActiveServer"
 
     public init(
@@ -1027,7 +1052,9 @@ public final class AuralisAppModel: ObservableObject {
             .store(in: &childStoreSubscriptions)
 
         // 下载地址用活动连接器获取；等待期间服务器切换时按此判断放弃（P1-2）。
-        self.downloadStore.serverIDProvider = { [weak self] in self?.catalog.activeServerID }
+        self.downloadStore.canDownloadFromServer = { [weak self] serverID in
+            self?.catalog.isServerEnabled(serverID) == true
+        }
         Task { [self] in
             await engine.setVolume(volume)
             await engine.setRate(playbackRate)
@@ -1681,7 +1708,7 @@ public final class AuralisAppModel: ObservableObject {
             ids = loaded.map(\.id)
         }
         if !ids.isEmpty {
-            let tracks = ids.compactMap { id in catalog.tracks.first(where: { $0.id == id }) }
+            let tracks = ids.compactMap { id in catalog.tracks.first(where: { $0.id == id && $0.serverID == playlist.serverID }) }
             if !tracks.isEmpty { playTracks(tracks); return }
         }
         // 歌单详情尚未加载：拉取后播放。
@@ -1819,6 +1846,8 @@ public final class AuralisAppModel: ObservableObject {
             "serverID": currentTrack.serverID.rawValue,
             "currentTrackID": currentTrack.id.rawValue,
             "queueTrackIDs": queueStore.persistenceTrackIDs,
+            "queueGlobalIDs": logicalQueueTracks.map { $0.globalID.description },
+            "currentGlobalID": currentTrack.globalID.description,
             "position": playbackPosition,
             // R05：记录当前队列项下标，接收端恢复重复歌曲时不丢失 occurrence。
             "currentQueueIndex": queueStore.currentIndex as Any,
@@ -1831,9 +1860,16 @@ public final class AuralisAppModel: ObservableObject {
         guard activity.activityType == Self.handoffActivityType,
               let info = activity.userInfo,
               let serverIDRaw = info["serverID"] as? String,
-              catalog.activeServerID?.rawValue == serverIDRaw
+              canUseSource(ServerID(rawValue: serverIDRaw))
         else { return }
-        let trackByID = Dictionary(uniqueKeysWithValues: catalog.tracks.map { ($0.id.rawValue, $0) })
+        let trackByID = Dictionary(uniqueKeysWithValues: catalog.tracks.map { ($0.globalID.description, $0) })
+        let source = ServerID(rawValue: serverIDRaw)
+        let ids = info["queueGlobalIDs"] as? [String] ?? (info["queueTrackIDs"] as? [String] ?? []).map {
+            GlobalID(serverID: source, remoteID: $0).description
+        }
+        let selected = info["currentGlobalID"] as? String ?? (info["currentTrackID"] as? String).map {
+            GlobalID(serverID: source, remoteID: $0).description
+        }
         var restoredQueue: [Track] = []
         // R05：Handoff 队列不去重——源设备 [A, B, A] 跨设备后必须仍是 [A, B, A]，
         // 重复歌曲是队列的合法状态（每次都是独立队列项）。
@@ -1841,14 +1877,10 @@ public final class AuralisAppModel: ObservableObject {
         // 的某些项目（服务器删除/未同步），跳过后下标错位——用映射后的下标定位当前项。
         let handoffIndex = info["currentQueueIndex"] as? Int
         var restoredCurrentIndex: Int?
-        if let ids = info["queueTrackIDs"] as? [String] {
-            for (originalIndex, id) in ids.enumerated() {
-                guard let track = trackByID[id] else { continue }
-                if originalIndex == handoffIndex {
-                    restoredCurrentIndex = restoredQueue.count
-                }
-                restoredQueue.append(track)
-            }
+        for (originalIndex, id) in ids.enumerated() {
+            guard let track = trackByID[id] else { continue }
+            if originalIndex == handoffIndex { restoredCurrentIndex = restoredQueue.count }
+            restoredQueue.append(track)
         }
         guard !restoredQueue.isEmpty else { return }
         queue = restoredQueue
@@ -1860,7 +1892,7 @@ public final class AuralisAppModel: ObservableObject {
             let entry = queueStore.entries[restoredCurrentIndex]
             _ = queueStore.play(entryID: entry.id)
             currentTrack = entry.track
-        } else if let currentRaw = info["currentTrackID"] as? String, let current = trackByID[currentRaw] {
+        } else if let selected, let current = trackByID[selected] {
             if !queue.contains(where: { queueIdentity($0) == queueIdentity(current) }) { queue.insert(current, at: 0) }
             currentTrack = current
         } else {
@@ -1878,7 +1910,8 @@ public final class AuralisAppModel: ObservableObject {
     public var currentLyrics: LyricsDocument? { lyrics(for: currentTrack) }
 
     public func lyrics(for track: Track) -> LyricsDocument? {
-        catalog.lyrics[track.id]
+        loadedLyrics[track.globalID] ?? (track.serverID == LocalCatalogOverlay.localServerID
+            ? LocalCatalogOverlay.snapshot().lyrics[track.id] : nil)
     }
 
     /// 确保当前曲目歌词已按需加载（播放器/歌词面板打开时调用）。
@@ -1938,8 +1971,9 @@ public final class AuralisAppModel: ObservableObject {
         switch outcome {
         case let .loaded(document):
             // catalog 当前仅展示活动服务器；切服后的旧任务不能回写到新服务器的 TrackID 键。
-            if catalog.activeServerID == track.serverID {
-                catalog.lyrics[track.id] = document
+            if catalog.isServerEnabled(track.serverID) {
+                loadedLyrics[globalID] = document
+                catalogRevision &+= 1
             }
             return document
         case .notFound:
@@ -1957,7 +1991,8 @@ public final class AuralisAppModel: ObservableObject {
     /// Agent 歌词状态查询：区分“有歌词 / 已确认无歌词 / 尚未确认”，
     /// 不把“还没查”误报成“没有歌词”。
     func lyricsAvailability(for globalID: GlobalID) -> AgentLyricsState {
-        if catalog.lyrics[TrackID(rawValue: globalID.remoteID)] != nil { return .available }
+        if loadedLyrics[globalID] != nil || (globalID.serverID == LocalCatalogOverlay.localServerID
+            && LocalCatalogOverlay.snapshot().lyrics[TrackID(rawValue: globalID.remoteID)] != nil) { return .available }
         if lyricsUnavailable.contains(globalID) { return .unavailable }
         return .unknown
     }
@@ -2810,32 +2845,18 @@ public final class AuralisAppModel: ObservableObject {
         let generation = serverSearchGeneration
         serverSearchQuery = trimmed
         serverSearchResults = []
-        guard !trimmed.isEmpty, let serverID = catalog.activeServerID else {
+        guard !trimmed.isEmpty, catalog.isConnected else {
             isServerSearching = false
             return
         }
         isServerSearching = true
         serverSearchTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            // R15：网络失败与“无结果”区分——失败保留旧结果并复位标志，不伪装成空结果。
-            do {
-                let results = try await self.connector.serverSearch(query: trimmed, limit: 50, serverID: serverID)
-                guard !Task.isCancelled,
-                      self.serverSearchGeneration == generation,
-                      self.serverSearchQuery == trimmed,
-                      self.catalog.activeServerID == serverID else { return }
-                self.serverSearchResults = results
-            } catch {
-                guard !Task.isCancelled,
-                      self.serverSearchGeneration == generation,
-                      self.serverSearchQuery == trimmed,
-                      self.catalog.activeServerID == serverID else { return }
-                self.serverSearchResults = []
-            }
-            if self.serverSearchGeneration == generation {
-                self.isServerSearching = false
-                self.serverSearchTask = nil
-            }
+            let results = await self.searchOnServerAwaiting(query: trimmed, limit: 50)
+            guard !Task.isCancelled, self.serverSearchGeneration == generation else { return }
+            self.serverSearchResults = results
+            self.isServerSearching = false
+            self.serverSearchTask = nil
         }
     }
 
@@ -2853,8 +2874,33 @@ public final class AuralisAppModel: ObservableObject {
     public func searchOnServerAwaiting(query: String, limit: Int) async -> [Track] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        guard let serverID = catalog.activeServerID else { return [] }
-        return (try? await connector.serverSearch(query: trimmed, limit: min(max(limit, 1), 100), serverID: serverID)) ?? []
+        let limit = min(max(limit, 1), 100)
+        let ids = catalog.enabledAccounts.map(\.id)
+        let results = await Self.collectServerTracks(ids) { [connector] serverID in
+            try await connector.serverSearch(query: trimmed, limit: limit, serverID: serverID)
+        }
+        return Array(uniquedTracks(results.filter { catalog.isServerEnabled($0.serverID) }).prefix(limit))
+    }
+
+    private nonisolated static func collectServerTracks(
+        _ ids: [ServerID],
+        load: @escaping @Sendable (ServerID) async throws -> [Track]
+    ) async -> [Track] {
+        await withTaskGroup(of: (ServerID, [Track]).self) { group in
+            for id in ids {
+                group.addTask { (id, (try? await load(id)) ?? []) }
+            }
+            var byServer: [ServerID: [Track]] = [:]
+            for await (id, tracks) in group { byServer[id] = tracks }
+            // Interleave results so a large library cannot take the entire result limit.
+            let count = byServer.values.map(\.count).max() ?? 0
+            return (0..<count).flatMap { index in
+                ids.compactMap { id in
+                    guard let tracks = byServer[id], tracks.indices.contains(index) else { return nil }
+                    return tracks[index]
+                }
+            }
+        }
     }
 
     /// 记录一条搜索历史（去重、最近在前、最多 10 条）。
@@ -3013,7 +3059,7 @@ public final class AuralisAppModel: ObservableObject {
 
         if withLyrics {
             for track in tracks {
-                catalog.lyrics[track.id] = LyricsDocument(
+                loadedLyrics[track.globalID] = LyricsDocument(
                     trackID: track.id,
                     lines: (0..<180).map { index in
                         TimedLyricLine(
@@ -3125,7 +3171,7 @@ public final class AuralisAppModel: ObservableObject {
         playbackSessionPersistenceTask?.cancel()
         guard let serverID = catalog.activeServerID else { return }
         let logicalQueue = logicalQueueTracks
-        let snapshot = PlaybackSessionSnapshot(
+        var snapshot = PlaybackSessionSnapshot(
             currentTrackID: currentTrack.id.rawValue == "placeholder" ? nil : currentTrack.id.rawValue,
             // 大队列不能只保存当前 256 项窗口，否则冷启动后会静默丢掉剩余队列。
             queueTrackIDs: largeLogicalContext?.map { $0.id.rawValue } ?? queueStore.persistenceTrackIDs,
@@ -3133,6 +3179,11 @@ public final class AuralisAppModel: ObservableObject {
             // R05：记录当前队列项下标，重复歌曲恢复时不丢失 occurrence。
             currentQueueIndex: largeLogicalCurrentIndex ?? queueStore.currentIndex
         )
+        if catalog.enabledAccounts.count > 1 || logicalQueue.contains(where: { $0.serverID != serverID }) {
+            snapshot.currentGlobalID = currentTrack.globalID.description
+            snapshot.queueGlobalIDs = logicalQueue.map { $0.globalID.description }
+        }
+        let snapshotToWrite = snapshot
         let qCount = logicalQueue.count
         let qRevision = queueStore.revision
         AuralisLog.playback.debug("SESSION_SNAPSHOT_SCHEDULED queue_count=\(qCount, privacy: .public) revision=\(qRevision, privacy: .public) reuse_persistence_ids=true")
@@ -3146,7 +3197,7 @@ public final class AuralisAppModel: ObservableObject {
             // JSON encode 在 detached 后台做（只捕获 Sendable 快照）；
             // UserDefaults 写入回到 MainActor。
             let data = await Task.detached(priority: .utility) {
-                try? JSONEncoder().encode(snapshot)
+                try? JSONEncoder().encode(snapshotToWrite)
             }.value
             guard let data, !Task.isCancelled else { return }
             defaults.set(data, forKey: key)
@@ -3160,7 +3211,13 @@ public final class AuralisAppModel: ObservableObject {
         guard let data = defaults.data(forKey: Self.playbackSessionKey(serverID)),
               let snapshot = try? JSONDecoder().decode(PlaybackSessionSnapshot.self, from: data)
         else { return false }
-        let trackByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id.rawValue, $0) })
+        let trackByID = Dictionary(tracks.map { ($0.globalID.description, $0) }, uniquingKeysWith: { first, _ in first })
+        let queueIDs = snapshot.queueGlobalIDs ?? snapshot.queueTrackIDs.map {
+            GlobalID(serverID: serverID, remoteID: $0).description
+        }
+        let currentID = snapshot.currentGlobalID ?? snapshot.currentTrackID.map {
+            GlobalID(serverID: serverID, remoteID: $0).description
+        }
         var restoredQueue: [Track] = []
         // R05：会话恢复不去重——保存时队列可能含重复歌曲（每次独立队列项），
         // 恢复后必须保持原样 [A, B, A]，不能折叠成 [A, B]。
@@ -3169,7 +3226,7 @@ public final class AuralisAppModel: ObservableObject {
         // [A, X, A, C] 保存 index 2（第二个 A），X 缺失后恢复成 [A, A, C]，
         // 必须定位到新的 index 1，而不是原 index 2（那会是 C）。
         var restoredCurrentIndex: Int?
-        for (originalIndex, id) in snapshot.queueTrackIDs.enumerated() {
+        for (originalIndex, id) in queueIDs.enumerated() {
             guard let track = trackByID[id] else { continue }
             if originalIndex == snapshot.currentQueueIndex {
                 restoredCurrentIndex = restoredQueue.count
@@ -3178,7 +3235,7 @@ public final class AuralisAppModel: ObservableObject {
         }
         guard !restoredQueue.isEmpty else { return false }
         let current: Track
-        if let currentID = snapshot.currentTrackID, let track = trackByID[currentID] {
+        if let currentID, let track = trackByID[currentID] {
             current = track
         } else {
             current = restoredQueue[0]
@@ -3227,15 +3284,16 @@ public final class AuralisAppModel: ObservableObject {
     public var mostPlayedTracks: [Track] {
         // playCounts 是计算属性（每次访问都要从 playCountStorage 重建字典）；
         // 先取一次局部快照，避免 filter/sort 的每次比较都重建 → 从 O(n·m) 降到 O(n log n)。
-        let counts = playCounts
+        let counts = playbackHistoryStore.counts
         return catalog.tracks
-            .filter { (counts[$0.id] ?? 0) > 0 }
-            .sorted { (counts[$0.id] ?? 0) > (counts[$1.id] ?? 0) }
+            .filter { (counts[$0.globalID.description] ?? 0) > 0 }
+            .sorted { (counts[$0.globalID.description] ?? 0) > (counts[$1.globalID.description] ?? 0) }
     }
 
     /// 最近播放（曲目列表，最近在前）。
     public var recentlyPlayedTracks: [Track] {
-        recentlyPlayedIDs.compactMap { id in catalog.tracks.first(where: { $0.id == id }) }
+        let byID = Dictionary(uniqueKeysWithValues: catalog.tracks.map { ($0.globalID.description, $0) })
+        return playbackHistoryStore.recentKeys.compactMap { byID[$0] }
     }
 
     /// 最近添加（按首次进入本地目录的时间倒序）。服务端不提供「添加时间」时，
@@ -3279,8 +3337,8 @@ public final class AuralisAppModel: ObservableObject {
     private func refreshHomeSnapshots() {
         homeStore.refresh(
             catalog: catalog,
-            playCounts: playCounts,
-            recentIDs: recentlyPlayedIDs,
+            playCounts: playbackHistoryStore.counts,
+            recentIDs: playbackHistoryStore.recentKeys,
             addedDates: libraryAddedTracker.dates,
             dislikedTrackIDs: dislikedTrackIDs
         )
@@ -3296,33 +3354,32 @@ public final class AuralisAppModel: ObservableObject {
 
     /// 进入「流派」页时若本地流派为空，重新向服务器拉取一次（getGenres）。
     public func refreshGenres() {
-        guard let serverID = catalog.activeServerID else { return }
-        Task { [weak self, connector] in
-            // R15：失败不伪装成“无流派”，仅保留本地已有流派。
-            let serverGenres = (try? await connector.genres(serverID: serverID)) ?? []
-            guard !serverGenres.isEmpty else { return }
-            await MainActor.run { [weak self] in
-                self?.mergeServerGenres(serverGenres)
+        let revision = playlistSessionRevision
+        for account in catalog.enabledAccounts {
+            let serverID = account.id
+            Task { [weak self, connector] in
+                guard let genres = try? await connector.genres(serverID: serverID), !genres.isEmpty,
+                      let self, self.playlistSessionIsCurrent(revision, serverID: serverID) else { return }
+                serverGenres[serverID] = genres
+                rebuildGenres()
             }
         }
     }
 
-    /// 按流派从服务器加载歌曲（本地筛选为空时调用），结果写入 `genreTracks`。
+    /// Loads remote genre tracks when the catalog has no matching songs.
     public func loadGenreTracks(_ genre: Genre) {
-        guard loadingGenre?.name != genre.name else { return }
-        guard let serverID = catalog.activeServerID else { return }
+        guard loadingGenre?.name != genre.name, catalog.isConnected else { return }
         loadingGenre = genre
         genreTracks = nil
-        Task { [weak self] in
-            guard let self else { return }
-            let tracks = (try? await connector.tracks(byGenre: genre.name, serverID: serverID)) ?? []
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                if loadingGenre?.name == genre.name {
-                    genreTracks = tracks
-                    loadingGenre = nil
-                }
+        let revision = playlistSessionRevision
+        let ids = catalog.enabledAccounts.map(\.id)
+        Task { [weak self, connector] in
+            let tracks = await Self.collectServerTracks(ids) { serverID in
+                try await connector.tracks(byGenre: genre.name, serverID: serverID)
             }
+            guard let self, self.playlistSessionRevision == revision, loadingGenre?.name == genre.name else { return }
+            genreTracks = uniquedTracks(tracks.filter { catalog.isServerEnabled($0.serverID) })
+            loadingGenre = nil
         }
     }
 
@@ -3353,16 +3410,17 @@ public final class AuralisAppModel: ObservableObject {
             CrashLog.shared.log("使用本地缓存播放")
             return playable
         }
-        if !forceRefresh, track.streamURL != nil {
+        if !forceRefresh, let url = track.streamURL,
+           url.isFileURL || canUseSource(track.serverID) || serverSelectionRevision[track.serverID] == nil {
             return track
         }
         // 跨服务器安全（P0-1/P1-1）：非活动服务器的曲目不得用活动连接器刷新流地址，
         // 否则旧服务器的同 TrackID 会被解析成新服务器的音频。本地缓存与既有 URL 仍可用。
-        guard track.serverID == catalog.activeServerID else {
-            return track.streamURL == nil ? nil : track
+        guard catalog.isServerEnabled(track.serverID) else {
+            guard let url = track.streamURL, url.isFileURL || serverSelectionRevision[track.serverID] == nil else { return nil }
+            return track
         }
-        if catalog.activeServerID != nil,
-           let refreshedURL = await connector.refreshStreamURL(
+        if let refreshedURL = await connector.refreshStreamURL(
             serverID: track.serverID,
             trackID: track.id,
             forceEndpointResolution: forceRefresh
@@ -3785,11 +3843,12 @@ public final class AuralisAppModel: ObservableObject {
     }
 
     private func playlistSessionIsCurrent(_ revision: UInt64, serverID: ServerID) -> Bool {
-        !Task.isCancelled && playlistSessionRevision == revision && catalog.activeServerID == serverID
+        !Task.isCancelled && playlistSessionRevision == revision && catalog.isServerEnabled(serverID)
     }
 
     func fetchPlaylistSnapshot(_ id: GlobalID) async throws -> Playlist? {
-        try await connector.fetchPlaylistSnapshot(serverID: id.serverID, playlistID: PlaylistID(rawValue: id.remoteID))
+        guard catalog.isServerEnabled(id.serverID) else { throw ServerConnectionError.serverUnavailable }
+        return try await connector.fetchPlaylistSnapshot(serverID: id.serverID, playlistID: PlaylistID(rawValue: id.remoteID))
     }
 
     private func submitPlaylistMutation(_ revision: UInt64, serverID: ServerID) async -> Bool {
@@ -3831,10 +3890,10 @@ public final class AuralisAppModel: ObservableObject {
 
     /// 新建歌单（服务器侧创建，成功后写入本地 catalog）。
     @discardableResult
-    public func createPlaylist(named name: String, trackIDs: [TrackID] = []) async -> Playlist? {
+    public func createPlaylist(named name: String, trackIDs: [TrackID] = [], serverID target: ServerID? = nil) async -> Playlist? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        guard let serverID = catalog.activeServerID else { return nil }
+        guard let serverID = target ?? catalog.activeServerID, catalog.isServerEnabled(serverID) else { return nil }
         let revision = playlistSessionRevision
         guard await submitPlaylistMutation(revision, serverID: serverID) else { return nil }
         guard let playlist = await connector.createPlaylist(serverID: serverID, name: trimmed, trackIDs: trackIDs) else { return nil }
@@ -3852,10 +3911,15 @@ public final class AuralisAppModel: ObservableObject {
     /// 重命名歌单。
     @discardableResult
     public func renamePlaylist(id: PlaylistID, to name: String) async -> Bool {
+        guard let serverID = catalog.activeServerID else { return false }
+        return await renamePlaylist(globalID: GlobalID(serverID: serverID, remoteID: id.rawValue), to: name)
+    }
+
+    public func renamePlaylist(globalID gid: GlobalID, to name: String) async -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        guard let serverID = catalog.activeServerID else { return false }
-        let gid = GlobalID(serverID: serverID, remoteID: id.rawValue)
+        let serverID = gid.serverID
+        let id = PlaylistID(rawValue: gid.remoteID)
         let revision = playlistSessionRevision
         await playlistOperations.acquire(gid)
         defer { playlistOperations.release(gid) }
@@ -3904,9 +3968,7 @@ public final class AuralisAppModel: ObservableObject {
                     catalog.playlists[index].trackIDs.remove(at: offset)
                 }
                 catalog.playlists[index].modifiedAt = Date()
-                if let serverID = catalog.activeServerID {
-                    persistServerPlaylists(catalog.playlists, serverID: serverID)
-                }
+                persistServerPlaylists(catalog.playlists, serverID: serverID)
             }
             // 同步刷新歌单详情已加载的曲目缓存，让 UI（滑动删除）立即反映删除结果。
             if var loaded = playlistTracks[gid] {
@@ -3957,25 +4019,27 @@ public final class AuralisAppModel: ObservableObject {
         return succeeded
     }
 
-    /// 删除歌单（破坏性操作，调用方必须已完成确认）。
-    @discardableResult
-    /// 复制歌单（副本命名「原名 副本」），批量追加到服务器，失败返回 nil。
     public func duplicatePlaylist(id: PlaylistID) async -> Playlist? {
-        guard let source = catalog.playlists.first(where: { $0.id == id }) else { return nil }
-        // R06：readonly 歌单不可作为修改来源，但允许复制其内容为普通副本。
-        let byID = Dictionary(uniqueKeysWithValues: catalog.tracks.map { ($0.id, $0) })
+        guard let serverID = catalog.activeServerID else { return nil }
+        return await duplicatePlaylist(globalID: GlobalID(serverID: serverID, remoteID: id.rawValue))
+    }
+
+    public func duplicatePlaylist(globalID: GlobalID) async -> Playlist? {
+        guard let index = playlistIndex(globalID) else { return nil }
+        let source = catalog.playlists[index]
+        let byID = Dictionary(uniqueKeysWithValues: catalog.tracks.filter { $0.serverID == source.serverID }.map { ($0.id, $0) })
         let tracks = source.trackIDs.compactMap { byID[$0] }
         guard tracks.count == source.trackIDs.count else { return nil }
-        guard let copy = await createPlaylist(named: String(localized: "\(source.name) 副本", bundle: .module)) else { return nil }
-        return await addTracksToPlaylist(copy, tracks: tracks) ? copy : nil
+        return await createPlaylist(
+            named: String(localized: "\(source.name) 副本", bundle: .module),
+            trackIDs: tracks.map(\.id),
+            serverID: source.serverID
+        )
     }
 
     public func deletePlaylist(id: PlaylistID) async -> Bool {
-        guard let playlist = catalog.playlists.first(where: { $0.id == id }) else {
-            playlistDeletionError = String(localized: "无法定位歌单所属服务器。", bundle: .module)
-            return false
-        }
-        return await deletePlaylist(globalID: GlobalID(serverID: playlist.serverID, remoteID: id.rawValue))
+        guard let serverID = catalog.activeServerID else { return false }
+        return await deletePlaylist(globalID: GlobalID(serverID: serverID, remoteID: id.rawValue))
     }
 
     public func deletePlaylist(globalID: GlobalID) async -> Bool {
@@ -4022,8 +4086,13 @@ public final class AuralisAppModel: ObservableObject {
     /// 按需从服务器拉取歌单内的完整曲目列表并缓存。
     /// getPlaylists（复数）只返回歌单元数据不含 entry，必须调 getPlaylist（单数）才有曲目。
     public func loadPlaylistTracks(playlistID: PlaylistID) {
-        guard let playlist = catalog.playlists.first(where: { $0.id == playlistID }) else { return }
-        let gid = playlistIdentity(playlist)
+        guard let serverID = catalog.activeServerID else { return }
+        loadPlaylistTracks(globalID: GlobalID(serverID: serverID, remoteID: playlistID.rawValue))
+    }
+
+    public func loadPlaylistTracks(globalID gid: GlobalID) {
+        guard let index = playlistIndex(gid) else { return }
+        let playlist = catalog.playlists[index]
         guard playlistTracks[gid] == nil, !loadingPlaylistIDs.contains(gid) else { return }
         let revision = playlistSessionRevision
         loadingPlaylistIDs.insert(gid)
@@ -4087,95 +4156,89 @@ public final class AuralisAppModel: ObservableObject {
 
     // MARK: - Annotations
 
-    /// 收藏 / 取消收藏专辑（服务器 star / unstar）。
-    /// 专辑 / 艺术家收藏集合（按当前服务器，切换服务器时清空）。
-    @Published public private(set) var favoriteAlbumIDs: Set<AlbumID> = []
-    @Published public private(set) var favoriteArtistIDs: Set<ArtistID> = []
+    @Published private var favoriteCollectionsRevision = 0
+
     private static func favoriteAlbumsKey(_ serverID: ServerID) -> String { "auralis.favAlbums.\(serverID.rawValue)" }
     private static func favoriteArtistsKey(_ serverID: ServerID) -> String { "auralis.favArtists.\(serverID.rawValue)" }
 
-    public func isAlbumFavorite(_ album: Album) -> Bool { favoriteAlbumIDs.contains(album.id) }
-    public func isArtistFavorite(_ artist: Artist) -> Bool { favoriteArtistIDs.contains(artist.id) }
-
-    /// 切换专辑收藏（同步服务器 star/unstar）。
-    public func toggleAlbumFavorite(_ album: Album) {
-        let isFavorite = !favoriteAlbumIDs.contains(album.id)
-        if isFavorite {
-            favoriteAlbumIDs.insert(album.id)
-        } else {
-            favoriteAlbumIDs.remove(album.id)
-        }
-        if let serverID = catalog.activeServerID {
-            defaults.set(Array(favoriteAlbumIDs.map(\.rawValue)), forKey: Self.favoriteAlbumsKey(serverID))
-        }
-        Task { await setAlbumFavorite(id: album.id, isFavorite: isFavorite) }
+    public func isAlbumFavorite(_ album: Album) -> Bool {
+        defaults.stringArray(forKey: Self.favoriteAlbumsKey(album.serverID))?.contains(album.id.rawValue) ?? false
     }
 
-    /// 切换艺术家收藏（同步服务器 star/unstar）。
+    public func isArtistFavorite(_ artist: Artist) -> Bool {
+        defaults.stringArray(forKey: Self.favoriteArtistsKey(artist.serverID))?.contains(artist.id.rawValue) ?? false
+    }
+
+    public func toggleAlbumFavorite(_ album: Album) {
+        let favorite = !isAlbumFavorite(album)
+        Task { _ = await setAlbumFavorite(globalID: album.globalID, isFavorite: favorite) }
+    }
+
     public func toggleArtistFavorite(_ artist: Artist) {
-        let isFavorite = !favoriteArtistIDs.contains(artist.id)
-        if isFavorite {
-            favoriteArtistIDs.insert(artist.id)
-        } else {
-            favoriteArtistIDs.remove(artist.id)
-        }
-        if let serverID = catalog.activeServerID {
-            defaults.set(Array(favoriteArtistIDs.map(\.rawValue)), forKey: Self.favoriteArtistsKey(serverID))
-        }
-        Task { await setArtistFavorite(id: artist.id, isFavorite: isFavorite) }
+        let favorite = !isArtistFavorite(artist)
+        Task { _ = await setArtistFavorite(globalID: artist.globalID, isFavorite: favorite) }
     }
 
     /// 去除歌单内重复曲目（保留首次出现），同步服务器。
     public func removeDuplicateSongs(from playlistID: PlaylistID) async {
-        guard let playlist = catalog.playlists.first(where: { $0.id == playlistID }) else { return }
+        guard let serverID = catalog.activeServerID else { return }
+        await removeDuplicateSongs(from: GlobalID(serverID: serverID, remoteID: playlistID.rawValue))
+    }
+
+    public func removeDuplicateSongs(from globalID: GlobalID) async {
+        guard let index = playlistIndex(globalID) else { return }
+        let playlist = catalog.playlists[index]
         var seen = Set<TrackID>()
         var duplicates: [Int] = []
         for (index, trackID) in playlist.trackIDs.enumerated() {
             if !seen.insert(trackID).inserted { duplicates.append(index) }
         }
         guard !duplicates.isEmpty else { return }
-        _ = await removeFromPlaylist(id: playlistID, atIndices: duplicates)
+        _ = await removeFromPlaylist(globalID: globalID, atIndices: duplicates, expectedTracks: playlist.trackIDs)
     }
 
-    public func setAlbumFavorite(id: AlbumID, isFavorite: Bool) async -> Bool {
-        // AlbumID 跨服务器可能重复：优先用本地专辑记录的 serverID，回退当前浏览服务器。
-        let serverID = catalog.albums.first(where: { $0.id == id })?.serverID ?? catalog.activeServerID
-        guard let serverID else { return false }
-        return await connector.setAlbumFavorite(serverID: serverID, albumID: id, isFavorite: isFavorite)
+    public func setAlbumFavorite(globalID: GlobalID, isFavorite: Bool) async -> Bool {
+        guard catalog.isServerEnabled(globalID.serverID),
+              await connector.setAlbumFavorite(
+                  serverID: globalID.serverID, albumID: AlbumID(rawValue: globalID.remoteID), isFavorite: isFavorite
+              ) else { return false }
+        updateFavoriteCollection(globalID.remoteID, key: Self.favoriteAlbumsKey(globalID.serverID), isFavorite: isFavorite)
+        return true
     }
 
-    /// 收藏 / 取消收藏艺术家。
-    public func setArtistFavorite(id: ArtistID, isFavorite: Bool) async -> Bool {
-        // ArtistID 跨服务器可能重复：优先用本地艺术家记录的 serverID，回退当前浏览服务器。
-        let serverID = catalog.artists.first(where: { $0.id == id })?.serverID ?? catalog.activeServerID
-        guard let serverID else { return false }
-        return await connector.setArtistFavorite(serverID: serverID, artistID: id, isFavorite: isFavorite)
+    public func setArtistFavorite(globalID: GlobalID, isFavorite: Bool) async -> Bool {
+        guard catalog.isServerEnabled(globalID.serverID),
+              await connector.setArtistFavorite(
+                  serverID: globalID.serverID, artistID: ArtistID(rawValue: globalID.remoteID), isFavorite: isFavorite
+              ) else { return false }
+        updateFavoriteCollection(globalID.remoteID, key: Self.favoriteArtistsKey(globalID.serverID), isFavorite: isFavorite)
+        return true
     }
 
-    /// 设置曲目评分，0 表示清除评分。
-    /// 使用 GlobalID：只对活动服务器的曲目生效，避免旧服务器的同 TrackID 在切服后
-    /// 被当前连接器误评分，或把 currentTrack 误更新成旧服务器曲目（RC §26）。
+    private func updateFavoriteCollection(_ id: String, key: String, isFavorite: Bool) {
+        var ids = Set(defaults.stringArray(forKey: key) ?? [])
+        if isFavorite { ids.insert(id) } else { ids.remove(id) }
+        defaults.set(Array(ids), forKey: key)
+        favoriteCollectionsRevision &+= 1
+    }
+
     public func setRating(globalID: GlobalID, rating: Int) async -> Bool {
         let clamped = min(max(rating, 0), 5)
-        guard globalID.serverID == catalog.activeServerID else { return false }
-        if let index = catalog.tracks.firstIndex(where: {
-            $0.serverID == globalID.serverID && $0.id.rawValue == globalID.remoteID
-        }) {
+        guard catalog.isServerEnabled(globalID.serverID) else { return false }
+        if let index = catalog.tracks.firstIndex(where: { $0.globalID == globalID }) {
             catalog.tracks[index].rating = clamped == 0 ? nil : clamped
-            if currentTrack.isSame(as: catalog.tracks[index]) { currentTrack = catalog.tracks[index] }
+            if currentTrack.globalID == globalID { currentTrack = catalog.tracks[index] }
         }
         return await connector.setRating(serverID: globalID.serverID, trackID: TrackID(rawValue: globalID.remoteID), rating: clamped)
     }
 
     // MARK: - Server lifecycle
 
-    /// 探活当前服务器（用于设置页与 Agent 的连接自检）。
     public func testActiveServerConnection() async -> Bool {
         guard let serverID = catalog.activeServerID else { return false }
         return await testServerConnection(serverID: serverID)
     }
 
-    /// 按指定服务器探活。Agent 不能把目标服务器悄悄退化为当前活动服务器。
     public func testServerConnection(serverID: ServerID) async -> Bool {
         guard (try? await catalogCoordinator.store.listServers())?.contains(where: { $0.id == serverID }) == true else {
             return false
@@ -4183,19 +4246,144 @@ public final class AuralisAppModel: ObservableObject {
         return await connector.ping(serverID: serverID)
     }
 
-    /// 切换活跃服务器：先记录目标服务器，再恢复其本地资料库（零网络出界面，
-    /// 随后后台增量同步）。切换不会清空播放队列或停止当前音频会话之外的状态——
-    /// apply() 对同库刷新保留播放上下文；跨服务器切换由 apply() 清理内存缓存。
+    /// Selects the default for actions that do not already have a server.
     @discardableResult
     public func switchServer(serverID: ServerID) async -> Bool {
-        guard (try? await catalogCoordinator.store.listServers())?.contains(where: { $0.id == serverID }) == true else {
+        guard await setServerEnabled(true, serverID: serverID) else { return false }
+        catalog.selectPrimaryServer(serverID)
+        persistServerSelection()
+        updatePrimaryServerState()
+        await refreshDislikedState()
+        return catalog.activeServerID == serverID
+    }
+
+    @discardableResult
+    public func setServerEnabled(_ enabled: Bool, serverID: ServerID) async -> Bool {
+        let revision = UUID()
+        serverSelectionRevision[serverID] = revision
+        if !enabled {
+            disableServer(serverID)
+            return true
+        }
+        guard !catalog.isServerEnabled(serverID) else { return true }
+        do {
+            guard let result = try await connector.restoreConnection(serverID: serverID),
+                  result.account.id == serverID,
+                  serverSelectionRevision[serverID] == revision else { return false }
+            apply(result)
+            persistServerSelection()
+            return true
+        } catch {
+            guard serverSelectionRevision[serverID] == revision else { return false }
+            serverConnectionState = .failed(ConnectionErrorDescription.describe(error))
             return false
         }
-        guard catalog.activeServerID != serverID else { return true }
-        defaults.set(serverID.rawValue, forKey: Self.lastActiveServerKey)
-        attemptedRestore = false
-        await restorePersistedLibrary()
-        return catalog.activeServerID == serverID
+    }
+
+    func sourceLabel(for serverID: ServerID) -> String? {
+        guard catalog.enabledAccounts.count > 1 else { return nil }
+        if serverID == LocalCatalogOverlay.localServerID { return String(localized: "本地音乐", bundle: .module) }
+        return catalog.enabledAccounts.first { $0.id == serverID }?.displayName
+    }
+
+    func canUseSource(_ serverID: ServerID) -> Bool {
+        serverID == LocalCatalogOverlay.localServerID || catalog.isServerEnabled(serverID)
+    }
+
+    private func persistServerSelection() {
+        defaults.set(catalog.enabledAccounts.map { $0.id.rawValue }, forKey: Self.enabledServersKey)
+        defaults.set(catalog.activeServerID?.rawValue, forKey: Self.lastActiveServerKey)
+    }
+
+    private func updatePrimaryServerState() {
+        guard let account = catalog.activeAccount else {
+            artworkStore.setServerID(nil)
+            serverCapabilities = ServerCapabilities()
+            serverAuthenticationFailed = false
+            serverConnectionState = .idle
+            return
+        }
+        artworkStore.setServerID(account.id.rawValue)
+        let details = serverConnectionDetails[account.id]
+        serverCapabilities = details?.capabilities ?? ServerCapabilities()
+        serverAuthenticationFailed = false
+        serverConnectionState = .connected(
+            account: account,
+            serverType: details?.type,
+            serverVersion: details?.version,
+            trackCount: catalog.tracks.lazy.filter { $0.serverID == account.id }.count
+        )
+    }
+
+    private func disableServer(_ serverID: ServerID) {
+        guard catalog.isServerEnabled(serverID) else { return }
+        let wasPrimary = catalog.activeServerID == serverID
+        cancelServerWork(serverID)
+        if currentTrack.serverID == serverID {
+            stopPlayback()
+            lastStopReason = .serverDisconnected
+            currentTrack = Track(
+                id: "placeholder", serverID: LibraryCatalog.placeholderServerID,
+                albumID: "placeholder", artistID: "placeholder",
+                title: String(localized: "请先连接服务器", bundle: .module), artistName: "", albumTitle: "", duration: 0
+            )
+            actualDuration = nil
+        }
+        let previousQueue = logicalQueueTracks
+        if previousQueue.contains(where: { $0.serverID == serverID }) {
+            let selected = logicalQueueCurrentIndex
+            let remaining = previousQueue.filter { $0.serverID != serverID }
+            if let selected, previousQueue.indices.contains(selected), previousQueue[selected].serverID != serverID {
+                let position = previousQueue.prefix(selected).count { $0.serverID != serverID }
+                if remaining.count > largeContextThreshold {
+                    contextPreparationGeneration &+= 1
+                    installLargeLogicalContext(remaining, currentIndex: position)
+                } else {
+                    queue = remaining
+                    if queueStore.entries.indices.contains(position) {
+                        _ = queueStore.play(entryID: queueStore.entries[position].id)
+                    }
+                }
+            } else {
+                queue = remaining
+            }
+        }
+        let previousCatalog = catalog
+        catalog = catalog.removingServer(serverID)
+        if currentTrack.id.rawValue == "placeholder", let track = queue.first ?? catalog.tracks.first {
+            currentTrack = track
+            loadLyricsIfNeeded(for: track)
+        }
+        SpotlightIndexer.remove(
+            tracks: previousCatalog.tracks.filter { $0.serverID == serverID },
+            albums: previousCatalog.albums.filter { $0.serverID == serverID },
+            artists: previousCatalog.artists.filter { $0.serverID == serverID },
+            playlists: previousCatalog.playlists.filter { $0.serverID == serverID }
+        )
+        serverGenres.removeValue(forKey: serverID)
+        serverConnectionDetails.removeValue(forKey: serverID)
+        loadedLyrics = loadedLyrics.filter { $0.key.serverID != serverID }
+        dislikedTrackIDs = dislikedTrackIDs.filter { $0.serverID != serverID }
+        playlistTracks = playlistTracks.filter { $0.key.serverID != serverID }
+        playlistIDsNeedingContentRefresh = playlistIDsNeedingContentRefresh.filter { $0.serverID != serverID }
+        deletedPlaylistIDs = deletedPlaylistIDs.filter { $0.serverID != serverID }
+        if case let .playlist(shown) = browseDestination, shown.serverID == serverID { browseDestination = .playlists }
+        persistServerSelection()
+        if wasPrimary { updatePrimaryServerState() }
+        schedulePlaybackSessionPersistence()
+        schedulePreparedNext()
+        rebuildGenres()
+        homeStore.regenerateRandom(from: catalog.tracks, dislikedTrackIDs: dislikedTrackIDs)
+        refreshHomeSnapshots()
+    }
+
+    private func cancelServerWork(_ serverID: ServerID) {
+        catalogCoordinator.disableSync(serverID: serverID)
+        invalidatePlaylistSession()
+        loadingPlaylistIDs = []
+        clearServerSearch()
+        loadingGenre = nil
+        genreTracks = nil
     }
 
     /// 修改服务器显示名称（持久化到本地库与 SQLite 目录，不影响凭据 / 连接 / 资料库）。
@@ -4209,19 +4397,9 @@ public final class AuralisAppModel: ObservableObject {
         updated.displayName = trimmed
         guard await connector.updateServerDisplayName(serverID: serverID, displayName: trimmed) else { return false }
         try? await catalogCoordinator.store.upsertServer(updated)
-        if catalog.activeServerID == serverID {
-            catalog = LibraryCatalog(
-                account: updated,
-                artists: catalog.artists,
-                albums: catalog.albums,
-                tracks: catalog.tracks,
-                genres: catalog.genres,
-                playlists: catalog.playlists,
-                history: catalog.history,
-                downloads: catalog.downloads,
-                lyrics: catalog.lyrics,
-                recommendations: catalog.recommendations
-            )
+        if catalog.isServerEnabled(serverID) {
+            catalog.updateAccount(updated)
+            if catalog.activeServerID == serverID { updatePrimaryServerState() }
         }
         return true
     }
@@ -4235,19 +4413,9 @@ public final class AuralisAppModel: ObservableObject {
         updated.externalBaseURL = url
         guard await connector.updateServerExternalBaseURL(serverID: serverID, externalBaseURL: url) else { return false }
         try? await catalogCoordinator.store.upsertServer(updated)
-        if catalog.activeServerID == serverID {
-            catalog = LibraryCatalog(
-                account: updated,
-                artists: catalog.artists,
-                albums: catalog.albums,
-                tracks: catalog.tracks,
-                genres: catalog.genres,
-                playlists: catalog.playlists,
-                history: catalog.history,
-                downloads: catalog.downloads,
-                lyrics: catalog.lyrics,
-                recommendations: catalog.recommendations
-            )
+        if catalog.isServerEnabled(serverID) {
+            catalog.updateAccount(updated)
+            if catalog.activeServerID == serverID { updatePrimaryServerState() }
         }
         return true
     }
@@ -4255,19 +4423,9 @@ public final class AuralisAppModel: ObservableObject {
     public func updateServerConfiguration(serverID: ServerID, update: ServerConfigurationUpdate) async -> Bool {
         guard let updated = await connector.updateServerConfiguration(serverID: serverID, update: update) else { return false }
         try? await catalogCoordinator.store.upsertServer(updated)
-        if catalog.activeServerID == serverID {
-            catalog = LibraryCatalog(
-                account: updated,
-                artists: catalog.artists,
-                albums: catalog.albums,
-                tracks: catalog.tracks,
-                genres: catalog.genres,
-                playlists: catalog.playlists,
-                history: catalog.history,
-                downloads: catalog.downloads,
-                lyrics: catalog.lyrics,
-                recommendations: catalog.recommendations
-            )
+        if catalog.isServerEnabled(serverID) {
+            catalog.updateAccount(updated)
+            if catalog.activeServerID == serverID { updatePrimaryServerState() }
         }
         return true
     }
@@ -4279,51 +4437,13 @@ public final class AuralisAppModel: ObservableObject {
         try await connector.restoreAccountFromBackup(account, secret: secret)
     }
 
-    /// 移除服务器：只清理本地凭据与本地数据，绝不向远端发送删除请求。
+    /// Removes the server account and its local data.
     public func removeServerLocally(serverID: ServerID) async {
+        serverSelectionRevision[serverID] = UUID()
+        disableServer(serverID)
+        await catalogCoordinator.purgeLocalData(serverID: serverID)
         await connector.forgetServer(serverID: serverID)
-        guard catalog.activeServerID == serverID else { return }
-        hapticsToggleTask?.cancel()
-        hapticsToggleTask = nil
-        hapticsEffectiveStateTask?.cancel()
-        hapticsEffectiveStateTask = nil
-        cancelCurrentHapticsIdentityUpgrade()
-        preparedNextHapticsRefreshTask?.cancel()
-        preparedNextHapticsRefreshTask = nil
-        audioPreparationGeneration &+= 1
-        prepareNextTask?.cancel()
-        prepareNextTask = nil
-        hapticsPreferenceRevision &+= 1
-        currentHapticsContext = nil
-        currentMusicHapticsEnabled = false
-        Task { await liveActivityManager.endPlayback() }
-        actualDuration = nil
-        mediaIntegration.stop()
-        invalidatePlaylistSession()
-        invalidatePlaybackIntent()
-        playbackTask?.cancel()
-        catalog = .empty
-        queue = []
-        playbackPosition = 0
-        artworkStore.setServerID(nil)
-        artworkStore.reset()
-        playlistTracks = [:]
-        loadingPlaylistIDs = []
-        playlistIDsNeedingContentRefresh = []
-        lyricsInFlight = []
-        lyricsUnavailable = []
-        downloadStore.clearVisibleState()
-        currentTrack = Track(
-            id: "placeholder", serverID: "local",
-            albumID: "placeholder", artistID: "placeholder",
-            title: String(localized: "请先连接服务器", bundle: .module), artistName: "", albumTitle: "", duration: 0
-        )
-        serverConnectionState = .idle
-        attemptedRestore = false
-        shouldPresentServerSetup = true
-        handoffActivity?.invalidate()
-        SpotlightIndexer.clearAll()
-        Task { await engine.stop() }
+        await downloadStore.restoreCachedIDs()
     }
 
     // MARK: - Lyrics
@@ -4332,7 +4452,7 @@ public final class AuralisAppModel: ObservableObject {
     /// 拉取过（无论成败）的曲目不会重复请求。
     private func loadLyricsIfNeeded(for track: Track) {
         let globalID = queueIdentity(track)
-        guard catalog.lyrics[track.id] == nil,
+        guard lyrics(for: track) == nil,
               !lyricsUnavailable.contains(globalID),
               !lyricsInFlight.contains(globalID)
         else { return }
@@ -4615,8 +4735,10 @@ public final class AuralisAppModel: ObservableObject {
 
     /// 把当前播放队列保存为服务器歌单；失败返回 false。
     public func saveQueueAsPlaylist(named name: String) async -> Bool {
-        guard !queueStore.isEmpty, let playlist = await createPlaylist(named: name) else { return false }
-        return await addTracksToPlaylist(playlist, tracks: logicalQueueTracks)
+        let tracks = logicalQueueTracks
+        guard let serverID = tracks.first?.serverID, catalog.isServerEnabled(serverID),
+              tracks.allSatisfy({ $0.serverID == serverID }) else { return false }
+        return await createPlaylist(named: name, trackIDs: tracks.map(\.id), serverID: serverID) != nil
     }
 
     /// 随机模式：从队列里随机挑一首尚未在本轮随机中播放过的非当前队列项。
@@ -5103,7 +5225,7 @@ public final class AuralisAppModel: ObservableObject {
         // 先翻转本地副本，再同步到目录（若在）与服务器，保证播放页红心即时响应。
         var updated = track
         updated.isFavorite.toggle()
-        if let index = catalog.tracks.firstIndex(where: { $0.id == track.id }) {
+        if let index = catalog.tracks.firstIndex(where: { $0.globalID == track.globalID }) {
             catalog.tracks[index].isFavorite = updated.isFavorite
         }
         favoritesRevision &+= 1
@@ -5125,19 +5247,18 @@ public final class AuralisAppModel: ObservableObject {
     /// 读取失败视为“权威数据暂不可用”：保留现有内存状态并记录错误，
     /// 绝不因为一次数据库读取失败就把用户的不喜欢列表清空（P1-4）。
     public func refreshDislikedState() async {
-        guard let serverID = catalog.activeServerID else {
-            dislikedTrackIDs = []
-            dislikedStateServerID = nil
-            dislikedRevision &+= 1
-            return
+        let servers = catalog.enabledServerIDs.union([LocalCatalogOverlay.localServerID])
+        let revision = playlistSessionRevision
+        var updated = dislikedTrackIDs.filter { servers.contains($0.serverID) }
+        for serverID in servers {
+            if let loaded = await loadDislikedTrackIDs(serverID: serverID) {
+                updated = updated.filter { $0.serverID != serverID }.union(loaded)
+            }
         }
-        let loaded = await loadDislikedTrackIDs(serverID: serverID)
-        guard catalog.activeServerID == serverID else { return }
-        if let loaded {
-            dislikedTrackIDs = loaded
-            dislikedStateServerID = serverID
-            dislikedRevision &+= 1
-        }
+        guard playlistSessionRevision == revision, catalog.enabledServerIDs.union([LocalCatalogOverlay.localServerID]) == servers else { return }
+        dislikedTrackIDs = updated
+        dislikedStateServerID = catalog.activeServerID
+        dislikedRevision &+= 1
     }
 
     /// 读取指定服务器的不喜欢状态，不触碰当前内存镜像。
@@ -5188,7 +5309,7 @@ public final class AuralisAppModel: ObservableObject {
         var updated = track
         updated.isFavorite = false
         favoritesRevision &+= 1
-        if let index = catalog.tracks.firstIndex(where: { $0.id == track.id }) {
+        if let index = catalog.tracks.firstIndex(where: { $0.globalID == track.globalID }) {
             catalog.tracks[index].isFavorite = false
         }
         if currentTrack.isSame(as: track) { currentTrack = updated }
@@ -5732,7 +5853,7 @@ public final class AuralisAppModel: ObservableObject {
         // 曲目自然播完即上报当前曲目，保持服务器端播放计数与本地一致。
         // 仅在当前曲目属于活动服务器时上报，避免跨服务器串库。
         if finished.id.rawValue != "placeholder",
-           finished.serverID == catalog.activeServerID {
+           catalog.isServerEnabled(finished.serverID) {
             let connector = self.connector
             let store = catalogCoordinator.store
             let globalID = GlobalID(serverID: finished.serverID, remoteID: finished.id.rawValue)
@@ -6072,6 +6193,7 @@ public final class AuralisAppModel: ObservableObject {
             }
             guard !result.tracks.isEmpty else { throw ServerConnectionError.emptyLibrary }
             apply(result)
+            persistServerSelection()
             resumeRequestedTagClassification()
             recordConnectionDiagnostics(host: input.baseURL.host, url: input.baseURL, error: nil, message: String(localized: "连接成功", bundle: .module), requestAttempted: true)
         } catch is CancellationError {
@@ -6124,24 +6246,39 @@ public final class AuralisAppModel: ObservableObject {
         attemptedRestore = true
         let restoreStartedAt = ContinuousClock.now
         do {
-            // 优先恢复「上次活跃服务器」，其次回退到首个已保存账户，
-            // 保证切换服务器后冷启动不会错误地回到第一台服务器。
-            var result: ServerConnectionResult?
-            if let lastID = defaults.string(forKey: Self.lastActiveServerKey) {
-                result = try await connector.restoreConnection(serverID: ServerID(rawValue: lastID))
+            let configured = defaults.stringArray(forKey: Self.enabledServersKey)
+            let lastID = defaults.string(forKey: Self.lastActiveServerKey)
+            var results: [ServerConnectionResult] = []
+            if let configured {
+                let ids = configured.sorted { ($0 == lastID ? 0 : 1) < ($1 == lastID ? 0 : 1) }
+                for rawID in ids {
+                    let id = ServerID(rawValue: rawID)
+                    guard serverSelectionRevision[id] == nil else { continue }
+                    if let restored = try? await connector.restoreConnection(serverID: id),
+                       restored.account.id == id, serverSelectionRevision[id] == nil {
+                        results.append(restored)
+                    }
+                }
+            } else {
+                // Older installations stored only the last selected server.
+                var restored: ServerConnectionResult?
+                if let lastID {
+                    restored = try? await connector.restoreConnection(serverID: ServerID(rawValue: lastID))
+                }
+                if restored == nil { restored = try await connector.restoreLastConnection() }
+                if let restored { results = [restored] }
             }
-            if result == nil {
-                result = try await connector.restoreLastConnection()
-            }
-            // 允许「已配置但未同步」的服务器：备份恢复或首次切换时可能还没有本地快照，
-            // 此时仍然登记账号并进入已连接状态，由 registerAndSync 在后台完成首次同步，
-            // 而不是错误地弹出「重新添加服务器」。
-            guard let result else {
-                // 没有任何已保存账号，自动弹出服务器配置窗口
-                shouldPresentServerSetup = true
+            guard let result = results.first else {
+                shouldPresentServerSetup = configured?.isEmpty != true
                 return
             }
-            apply(result)
+            for restored in results where serverSelectionRevision[restored.account.id] == nil {
+                apply(restored)
+            }
+            if configured == nil { persistServerSelection() }
+            if playbackState == .idle, let primary = catalog.activeServerID {
+                _ = restorePlaybackSession(from: catalog.tracks, serverID: primary)
+            }
             let startupMetadata = StartupPerformanceTrace.Metadata(
                 entityCount: result.tracks.count,
                 serverIDHash: StartupPerformanceTrace.redactedServerID(result.account.id.rawValue)
@@ -6158,18 +6295,6 @@ public final class AuralisAppModel: ObservableObject {
             )
             schedulePostRestoreMaintenance()
             resumeRequestedTagClassification()
-            // apply() 末尾已触发 registerAndSync，此处不再重复。
-            // 自愈：恢复出的资料库为空（旧快照损坏 / 历史某次同步失败遗留）时，
-            // 后台用服务器凭据重新全量同步并刷回界面，避免资料库一直显示 0 首。
-            if result.tracks.isEmpty {
-                let serverID = result.account.id
-                Task { @MainActor [weak self, connector] in
-                    guard let self else { return }
-                    if let fresh = try? await connector.resync(serverID: serverID) {
-                        self.apply(fresh)
-                    }
-                }
-            }
         } catch {
             // 持久化状态是增强功能；恢复失败时弹出服务器配置让用户重新连接
             serverConnectionState = .idle
@@ -6221,6 +6346,15 @@ public final class AuralisAppModel: ObservableObject {
     }
 
     private func apply(_ result: ServerConnectionResult) {
+        let serverID = result.account.id
+        serverConnectionDetails[serverID] = .init(
+            capabilities: result.capabilities, type: result.serverType, version: result.serverVersion
+        )
+        if let primary = catalog.activeServerID, primary != serverID {
+            applyAdditionalServer(result)
+            updatePrimaryServerState()
+            return
+        }
         serverAuthenticationFailed = false
         serverCapabilities = result.capabilities
         let serverHash = StartupPerformanceTrace.redactedServerID(result.account.id.rawValue)
@@ -6236,37 +6370,6 @@ public final class AuralisAppModel: ObservableObject {
             since: dedupeStartedAt,
             metadata: .init(entityCount: tracks.count, serverIDHash: serverHash)
         )
-        let genresStartedAt = ContinuousClock.now
-        let derivedGenres = Dictionary(grouping: tracks.flatMap(\.genres), by: { $0.lowercased() })
-            .map { Genre(name: $0.key, songCount: $0.value.count) }
-        // 合并「服务器 getGenres」与「按曲目标签推导」两套流派来源（按名称小写归并，
-        // 计数取较大值，命名优先采用服务器侧）。Navidrome 等服务器 getGenres 常返回空，
-        // 单靠其一都会让「流派」为空；合并后只要任一侧有数据就能显示。
-        let serverGenres = result.genres
-        var genreIndex: [String: Genre] = [:]
-        for g in derivedGenres { genreIndex[g.name.lowercased()] = g }
-        for g in serverGenres {
-            let key = g.name.lowercased()
-            if let existing = genreIndex[key] {
-                let count = max(existing.songCount, g.songCount)
-                let name = g.songCount >= existing.songCount ? g.name : existing.name
-                genreIndex[key] = Genre(name: name, songCount: count)
-            } else {
-                genreIndex[key] = g
-            }
-        }
-        let mergedGenres = genreIndex.values.sorted {
-            $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
-        StartupPerformanceTrace.record(
-            .appApplyGenres,
-            since: genresStartedAt,
-            metadata: .init(entityCount: mergedGenres.count, serverIDHash: serverHash)
-        )
-        // 是否换了一台服务器。同一台服务器的增量刷新不应丢弃已加载的封面 / 歌词，
-        // 否则每次同步都要把所有封面重新下载一遍。
-        let switchedServer = appliedServerID != nil && appliedServerID != result.account.id
-        appliedServerID = result.account.id
         defaults.set(result.account.id.rawValue, forKey: Self.lastActiveServerKey)
         if playbackHistoryStore.reconcileLegacy(serverID: result.account.id) {
             libraryRowMetadataRevision &+= 1
@@ -6281,89 +6384,21 @@ public final class AuralisAppModel: ObservableObject {
             await self.lyricsCache.migrateLegacyEntries(to: migrationServerID)
             await self.downloadStore.restoreCachedIDs()
         }
-        catalog = LibraryCatalog(
-            account: result.account,
-            artists: artists,
-            albums: albums,
-            tracks: tracks,
-            genres: mergedGenres,
-            playlists: result.playlists,
-            history: [],
-            downloads: [],
-            // 同一台服务器：保留已加载的歌词，避免重复请求。
-            lyrics: switchedServer ? [:] : catalog.lyrics,
-            recommendations: []
+        serverGenres[serverID] = result.genres
+        catalog = catalog.replacingServer(
+            result.account, artists: artists, albums: albums, tracks: tracks, playlists: result.playlists
         )
-        // 只有真正切换服务器才清空封面 / 歌词内存缓存，避免串库。
-        if switchedServer {
-            invalidatePlaybackIntent()
-            invalidatePlaylistSession()
-            lyricsInFlight = []
-            lyricsUnavailable = []
-            playlistTracks = [:]
-            loadingPlaylistIDs = []
-            playlistIDsNeedingContentRefresh = []
-            deletedPlaylistIDs = []
-            favoriteAlbumIDs = []
-            favoriteArtistIDs = []
-        } else {
-            // 同库刷新：只清理「本次失败」的负缓存，让新同步进来的曲目有机会重试，
-            // 已经拿到的图片与歌词原样保留。
-            artworkStore.clearUnavailable()
-            lyricsUnavailable = []
-        }
-        // 恢复该服务器的专辑/艺术家收藏集合（首帧进入时从本地读回）。
-        if let lastID = defaults.string(forKey: Self.lastActiveServerKey) {
-            let server = ServerID(rawValue: lastID)
-            if favoriteAlbumIDs.isEmpty {
-                let raw = defaults.array(forKey: Self.favoriteAlbumsKey(server)) as? [String] ?? []
-                favoriteAlbumIDs = Set(raw.map(AlbumID.init(rawValue:)))
-            }
-            if favoriteArtistIDs.isEmpty {
-                let raw = defaults.array(forKey: Self.favoriteArtistsKey(server)) as? [String] ?? []
-                favoriteArtistIDs = Set(raw.map(ArtistID.init(rawValue:)))
-            }
-        }
-        // 资料库刷新时若正在播放，保留当前播放上下文（歌曲/队列/进度），
-        // 避免后台增量同步把正在播放的音乐打断或把队列清空。
-        let wasPlaying = playbackState == .playing || playbackState == .paused
-        if switchedServer {
-            // 播放中切换服务器：停止当前播放、清空旧服务器队列/进度并落盘，
-            // 避免「切库后点下一首仍播旧库歌曲」以及用新服务器键写旧 trackID 快照。
-            playbackTask?.cancel()
-            playbackTask = nil
-            prepareNextTask?.cancel()
-            prepareNextTask = nil
-            preparingNextHapticsCandidateIdentity = nil
-            preparingNextHapticsConfigurationRevision = nil
-            preparingNextHapticsTaskID = nil
-            playbackError = nil
-            lastStopReason = .serverDisconnected
-            playbackPosition = 0
-            actualDuration = nil
-            queue = Array(tracks.prefix(30))
-            // 关键：把 currentTrack 重置为新服务器的曲目（或占位），避免旧服务器曲目
-            // 在切换后仍显示在播放条上、且点播放时被新服务器连接器按相同 TrackID 解析（P0-1）。
-            if let first = tracks.first {
-                currentTrack = first
-                loadLyricsIfNeeded(for: first)
-            } else {
-                currentTrack = Track(
-                    id: "placeholder", serverID: result.account.id,
-                    albumID: "placeholder", artistID: "placeholder",
-                    title: String(localized: "请先连接服务器", bundle: .module), artistName: "", albumTitle: "", duration: 0
-                )
-            }
-            handoffActivity?.invalidate()
-            Task { @MainActor in
-                await self.engine.stop()
-                self.playbackState = await self.engine.state()
-                self.syncProgressTimer()
-                self.mediaIntegration.stop()
-                self.schedulePlaybackSessionPersistence()
-            }
-        } else if !wasPlaying {
-            queue = Array(tracks.prefix(30))
+        let genresStartedAt = ContinuousClock.now
+        rebuildGenres()
+        StartupPerformanceTrace.record(
+            .appApplyGenres, since: genresStartedAt,
+            metadata: .init(entityCount: catalog.genres.count, serverIDHash: serverHash)
+        )
+        artworkStore.clearUnavailable()
+        lyricsUnavailable = []
+        let wasPlaying = playbackState == .playing || playbackState == .paused || playbackState == .buffering || playbackState == .stalled
+        if !wasPlaying {
+            queue = Array(catalog.tracks.prefix(30))
         }
         // 重要：catalog 更新绝不调用 mediaIntegration.stop()——
         // 那会停用 AVAudioSession 并清空 MPNowPlayingInfoCenter，导致后台播放被杀、
@@ -6415,16 +6450,12 @@ public final class AuralisAppModel: ObservableObject {
                 guard self.applyGeneration == generation else { return }
                 guard self.catalog.activeServerID == serverIDSnapshot else { return }
                 if let loadedDisliked {
-                    self.dislikedTrackIDs = loadedDisliked
+                    self.dislikedTrackIDs = self.dislikedTrackIDs.filter { $0.serverID != serverIDSnapshot }
+                        .union(loadedDisliked)
                     self.dislikedStateServerID = serverIDSnapshot
                 }
                 if derived.addedDatesChanged {
-                    self.libraryAddedTracker = derived.tracker
-                    self.libraryRowMetadataRevision &+= 1
-                    let stored = derived.tracker.encoded
-                    Task { @Sendable [defaults = self.defaults] in
-                        defaults.set(stored, forKey: Self.libraryAddedDefaultsKey)
-                    }
+                    self.reconcileLibraryAddedDates(tracks: tracksSnapshot, serverID: serverIDSnapshot)
                 }
                 StartupPerformanceTrace.record(
                     .appApplyLibraryAdded,
@@ -6433,7 +6464,9 @@ public final class AuralisAppModel: ObservableObject {
                 )
                 // 随机音乐：使用后台已算好的采样（保持稳定，不二次 shuffle）。
                 let homeSnapshotStartedAt = ContinuousClock.now
-                self.homeStore.applyRandomSample(derived.randomTracks)
+                if self.catalog.enabledAccounts.count == 1 {
+                    self.homeStore.applyRandomSample(derived.randomTracks)
+                }
                 // 资料库就绪：刷新首页货架快照（收藏 / 最常听 / 最近播放 / 最近添加）。
                 self.refreshHomeSnapshots()
                 StartupPerformanceTrace.record(
@@ -6478,46 +6511,70 @@ public final class AuralisAppModel: ObservableObject {
             // 用 result.tracks.count 会导致「设置-服务器 已同步」与「音乐库 歌曲数」不一致。
             trackCount: tracks.count
         )
-        // 登记服务器并按需触发首次全量 / 增量目录同步（后台进行，不阻塞 UI）。
-        let account = result.account
-        Task { [catalogCoordinator] in
-            await catalogCoordinator.registerAndSync(account: account)
-        }
-        // 冷启动此刻界面已经用本地缓存渲染完毕，这里再后台对照服务器刷新歌单 / 流派。
-        refreshAuxiliaryDataInBackground()
-
-        // 把歌单写入本地 SQLite，让 Agent/搜索的 listPlaylists 返回真实歌单（此前 SQLite 恒为 0，
-        // 导致助手问「有多少个歌单」返回 0 并触发 400 回退）。
-        persistServerPlaylists(catalog.playlists, serverID: result.account.id)
-
-        // 若 Siri / URL Scheme 在恢复资料库前就发来了播放请求，这里资料库已就绪，立即消费。
+        registerEnabledServer(result.account)
         processSiriPlayRequest()
+    }
 
-        // Spotlight：把本地资料库登记到系统搜索（后台执行，幂等覆盖）。
-        let spotlightArtists = artists
-        let spotlightAlbums = albums
-        let spotlightTracks = tracks
-        let spotlightPlaylists = result.playlists
-        Task { @MainActor in
+    private func applyAdditionalServer(_ result: ServerConnectionResult) {
+        let id = result.account.id
+        let tracks = uniquedTracks(result.tracks)
+        serverGenres[id] = result.genres
+        catalog = catalog.replacingServer(
+            result.account,
+            artists: CatalogEntityUniquing.uniquedArtists(result.artists),
+            albums: CatalogEntityUniquing.uniquedAlbums(result.albums),
+            tracks: tracks,
+            playlists: result.playlists
+        )
+        rebuildGenres()
+        reconcileLibraryAddedDates(tracks: tracks, serverID: id)
+        homeStore.regenerateRandom(from: catalog.tracks, dislikedTrackIDs: dislikedTrackIDs)
+        refreshHomeSnapshots()
+        registerEnabledServer(result.account)
+    }
+
+    private func reindexSpotlight(serverID: ServerID) {
+        Task { @MainActor [weak self] in
+            guard let self, catalog.isServerEnabled(serverID) else { return }
             SpotlightIndexer.reindex(
-                artists: spotlightArtists,
-                albums: spotlightAlbums,
-                tracks: spotlightTracks,
-                playlists: spotlightPlaylists,
+                artists: catalog.artists.filter { $0.serverID == serverID },
+                albums: catalog.albums.filter { $0.serverID == serverID },
+                tracks: catalog.tracks.filter { $0.serverID == serverID },
+                playlists: catalog.playlists.filter { $0.serverID == serverID },
                 dislikedTrackIDs: dislikedTrackIDs
             )
         }
+    }
+
+    private func registerEnabledServer(_ account: ServerAccount) {
+        let id = account.id
+        catalogCoordinator.enableSync(serverID: id)
+        let revision = playlistSessionRevision
+        Task { [weak self] in
+            guard let self, self.playlistSessionIsCurrent(revision, serverID: id) else { return }
+            await self.catalogCoordinator.registerAndSync(account: account)
+        }
+        refreshAuxiliaryDataInBackground(serverID: id)
+        persistServerPlaylists(catalog.playlists, serverID: id)
+        reindexSpotlight(serverID: id)
 
         // 冷启动回填本地评分：从 SQLite 读回该服务器的评分并写回内存 catalog，
         // 让「评分」在重启后仍然可见（Agent 与后续 UI 共用同一数据）。
-        let ratingServerID = result.account.id
+        let ratingServerID = id
         Task { @MainActor [weak self] in
             guard let self else { return }
             let ratings = (try? await self.catalogCoordinator.store.ratings(serverID: ratingServerID)) ?? [:]
-            guard !ratings.isEmpty else { return }
+            guard self.playlistSessionIsCurrent(revision, serverID: ratingServerID) else { return }
+            if let disliked = await self.loadDislikedTrackIDs(serverID: ratingServerID),
+               self.playlistSessionIsCurrent(revision, serverID: ratingServerID) {
+                self.dislikedTrackIDs = self.dislikedTrackIDs.filter { $0.serverID != ratingServerID }.union(disliked)
+                self.refreshHomeSnapshots()
+            }
+            guard !ratings.isEmpty, self.playlistSessionIsCurrent(revision, serverID: ratingServerID) else { return }
             var changed = false
             for index in self.catalog.tracks.indices {
-                let gid = GlobalID(serverID: ratingServerID, remoteID: self.catalog.tracks[index].id.rawValue)
+                let gid = self.catalog.tracks[index].globalID
+                guard gid.serverID == ratingServerID else { continue }
                 if let value = ratings[gid], self.catalog.tracks[index].rating != value {
                     self.catalog.tracks[index].rating = value
                     changed = true
@@ -6525,7 +6582,7 @@ public final class AuralisAppModel: ObservableObject {
             }
             if changed,
                self.currentTrack.id.rawValue != "placeholder",
-               let index = self.catalog.tracks.firstIndex(where: { $0.id == self.currentTrack.id }) {
+               let index = self.catalog.tracks.firstIndex(where: { $0.globalID == self.currentTrack.globalID }) {
                 self.currentTrack = self.catalog.tracks[index]
             }
         }
@@ -6555,7 +6612,7 @@ public final class AuralisAppModel: ObservableObject {
             )
         }
         // 防呆：尚未 apply（或已切到其它服务器）时忽略本次刷新。
-        guard catalog.activeServerID == serverID else { return }
+        guard catalog.isServerEnabled(serverID) else { return }
         let revision = playlistSessionRevision
         let store = catalogCoordinator.store
         let fetchedTracks: [Track]
@@ -6572,32 +6629,20 @@ public final class AuralisAppModel: ObservableObject {
             return
         }
         // await 期间用户可能已切换服务器：再校验一次，避免把旧库写回新库。
-        guard catalog.activeServerID == serverID else { return }
+        guard catalog.isServerEnabled(serverID) else { return }
 
         let tracks = uniquedTracks(fetchedTracks)
         let artists = CatalogEntityUniquing.uniquedArtists(fetchedArtists)
         let albums = CatalogEntityUniquing.uniquedAlbums(fetchedAlbums)
         // 同步不落 genres 表，按 apply() 的做法从曲目标签派生。
-        let genres = Dictionary(grouping: tracks.flatMap(\.genres), by: { $0.lowercased() })
-            .map { Genre(name: $0.key, songCount: $0.value.count) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        // 歌单：以 store 为准合并现有 catalog（保留本地尚未同步 / 已加载曲目的歌单）。
         let playlists = await mergePlaylistsFromStore(serverID: serverID, existing: catalog.playlists)
-        guard playlistSessionIsCurrent(revision, serverID: serverID) else { return }
+        guard playlistSessionIsCurrent(revision, serverID: serverID),
+              let account = catalog.enabledAccounts.first(where: { $0.id == serverID }) else { return }
 
-        catalog = LibraryCatalog(
-            account: catalog.account,
-            artists: artists,
-            albums: albums,
-            tracks: tracks,
-            genres: genres,
-            playlists: playlists,
-            history: catalog.history,
-            downloads: catalog.downloads,
-            // 同库刷新：保留已加载的歌词，避免重复请求。
-            lyrics: catalog.lyrics,
-            recommendations: catalog.recommendations
+        catalog = catalog.replacingServer(
+            account, artists: artists, albums: albums, tracks: tracks, playlists: playlists
         )
+        rebuildGenres()
         // 同库刷新：只清理「本次失败」的负缓存，已拿到的图片与歌词原样保留
         // （与 apply() 的非切库分支一致）。
         artworkStore.clearUnavailable()
@@ -6641,46 +6686,41 @@ public final class AuralisAppModel: ObservableObject {
     }
 
     /// 手动触发一次增量同步（快捷指令「同步音乐库」入口）。
+    func requestManualLibrarySync() {
+        for account in catalog.enabledAccounts {
+            catalogCoordinator.manualRefresh(serverID: account.id)
+        }
+    }
+
     public func syncLibraryNow() async {
-        guard let serverID = catalog.activeServerID else { return }
-        await catalogCoordinator.backgroundRefresh(serverID: serverID)
-        refreshAuxiliaryDataInBackground()
+        await refreshCatalogInBackground()
     }
 
-    /// 应用进入前台或系统后台刷新时调用：静默做一次增量同步。
     public func refreshCatalogInBackground() async {
-        guard let serverID = catalog.activeServerID else { return }
-        await catalogCoordinator.backgroundRefresh(serverID: serverID)
-        refreshAuxiliaryDataInBackground()
+        for account in catalog.enabledAccounts where catalog.isServerEnabled(account.id) {
+            await catalogCoordinator.backgroundRefresh(serverID: account.id)
+            if catalog.isServerEnabled(account.id) { refreshAuxiliaryDataInBackground(serverID: account.id) }
+        }
     }
 
-    /// 后台对照服务器刷新歌单、流派与收藏。
-    /// 冷启动时界面已由本地缓存渲染，这里做「服务器权威回流」的增量刷新；
-    /// 离线或请求失败时直接返回，界面保持本地缓存内容、不会闪成空白。
+    /// Refreshes each enabled source independently and keeps its cached data on failure.
     public func refreshAuxiliaryDataInBackground() {
-        guard let serverID = catalog.activeServerID else { return }
+        for account in catalog.enabledAccounts { refreshAuxiliaryDataInBackground(serverID: account.id) }
+    }
+
+    private func refreshAuxiliaryDataInBackground(serverID: ServerID) {
         let revision = playlistSessionRevision
         Task { [weak self, connector] in
-            guard let refreshed = await connector.refreshAuxiliaryData(serverID: serverID) else { return }
-            await MainActor.run { [weak self] in
-                guard let self, self.playlistSessionIsCurrent(revision, serverID: serverID) else { return }
-                mergeServerPlaylists(
-                    refreshed.playlists,
-                    isAuthoritative: refreshed.playlistsAreAuthoritative
-                )
-                mergeServerFavorites(
-                    refreshed.favoriteTrackIDs,
-                    isAuthoritative: refreshed.favoriteTrackIDsAreAuthoritative
-                )
-                mergeServerGenres(refreshed.genres)
-                // 服务器刷新后的歌单同步写入 SQLite（保留本地已加载的 trackIDs）。
-                if let serverID = self.catalog.activeServerID {
-                    self.persistServerPlaylists(self.catalog.playlists, serverID: serverID)
-                }
-                // 后台整体缓存歌单曲目（仅元数据），让 Agent 的 getPlaylist 直接看到真实歌曲。
-                // 放在 persist 之后，并配合 upsertPlaylist 的空曲目保留逻辑，避免竞态清空缓存。
-                self.cachePlaylistContentsInBackground()
+            guard let refreshed = await connector.refreshAuxiliaryData(serverID: serverID),
+                  let self, self.playlistSessionIsCurrent(revision, serverID: serverID) else { return }
+            mergeServerPlaylists(refreshed.playlists, isAuthoritative: refreshed.playlistsAreAuthoritative, serverID: serverID)
+            mergeServerFavorites(refreshed.favoriteTrackIDs, isAuthoritative: refreshed.favoriteTrackIDsAreAuthoritative, serverID: serverID)
+            if !refreshed.genres.isEmpty {
+                serverGenres[serverID] = refreshed.genres
+                rebuildGenres()
             }
+            persistServerPlaylists(catalog.playlists, serverID: serverID)
+            cachePlaylistContentsInBackground()
         }
     }
 
@@ -6709,14 +6749,15 @@ public final class AuralisAppModel: ObservableObject {
     /// getPlaylists 只返回歌单壳，因此当服务器元数据较新时保留旧的曲目列表作
     /// 临时展示，并标记为需要再调 getPlaylist 拉取；这既避免列表闪空，也不会把
     /// 旧的本地曲目顺序永久当作最新内容。
-    private func mergeServerPlaylists(_ serverPlaylists: [Playlist], isAuthoritative: Bool) {
+    private func mergeServerPlaylists(_ serverPlaylists: [Playlist], isAuthoritative: Bool, serverID: ServerID) {
+        let existing = catalog.playlists.filter { $0.serverID == serverID }
         var merged: [Playlist] = []
         var seen = Set<PlaylistID>()
-        for server in serverPlaylists {
+        for server in serverPlaylists where server.serverID == serverID {
             // 删除请求完成后，可能仍有一轮更早发出的刷新携带旧歌单；绝不能让它复活。
             guard !deletedPlaylistIDs.contains(playlistIdentity(server)) else { continue }
             var value = server
-            if let local = catalog.playlists.first(where: { $0.id == server.id }) {
+            if let local = existing.first(where: { $0.id == server.id }) {
                 let serverIsNewer = shouldUseServerPlaylist(server, over: local)
                 if serverIsNewer {
                     // 列表接口通常不带 entry；完整内容由后续 getPlaylist 刷新。
@@ -6738,17 +6779,17 @@ public final class AuralisAppModel: ObservableObject {
             // getPlaylists 成功返回完整集合时，缺失项才是真正的服务器删除。
             // 失败时给的是旧缓存，必须保留现有本地目录，不能误删。
             deletedPlaylistIDs.formUnion(
-                catalog.playlists.filter { !seen.contains($0.id) }.map(playlistIdentity)
+                existing.filter { !seen.contains($0.id) }.map(playlistIdentity)
             )
         } else {
             // 服务器尚未返回完整列表时保留本地歌单，避免离线刷新把列表清空。
-            for local in catalog.playlists
+            for local in existing
             where !seen.contains(local.id) && !deletedPlaylistIDs.contains(playlistIdentity(local)) {
                 merged.append(local)
             }
         }
-        catalog.playlists = merged
-        let currentIDs = Set(merged.map(playlistIdentity))
+        catalog.playlists = catalog.playlists.filter { $0.serverID != serverID } + merged
+        let currentIDs = Set(catalog.playlists.map(playlistIdentity))
         playlistTracks = playlistTracks.filter { currentIDs.contains($0.key) }
     }
 
@@ -6762,11 +6803,11 @@ public final class AuralisAppModel: ObservableObject {
 
     /// 仅在 getStarred2 成功后以完整结果覆盖本地收藏；请求失败时保留原状，
     /// 避免把离线状态误写成“服务器没有任何收藏”。
-    private func mergeServerFavorites(_ favoriteTrackIDs: [String], isAuthoritative: Bool) {
+    private func mergeServerFavorites(_ favoriteTrackIDs: [String], isAuthoritative: Bool, serverID: ServerID) {
         guard isAuthoritative else { return }
         let favoriteSet = Set(favoriteTrackIDs)
         var changed = false
-        for index in catalog.tracks.indices {
+        for index in catalog.tracks.indices where catalog.tracks[index].serverID == serverID {
             let shouldBeFavorite = favoriteSet.contains(catalog.tracks[index].id.rawValue)
             guard catalog.tracks[index].isFavorite != shouldBeFavorite else { continue }
             catalog.tracks[index].isFavorite = shouldBeFavorite
@@ -6774,43 +6815,45 @@ public final class AuralisAppModel: ObservableObject {
         }
         if changed,
            currentTrack.id.rawValue != "placeholder",
-           let index = catalog.tracks.firstIndex(where: { $0.id == currentTrack.id }) {
+           let index = catalog.tracks.firstIndex(where: { $0.globalID == currentTrack.globalID }) {
             currentTrack = catalog.tracks[index]
         }
         if changed {
             refreshHomeSnapshots()
         }
-        if let serverID = catalog.activeServerID {
-            let store = catalogCoordinator.store
-            Task {
-                try? await store.replaceFavoriteTracks(
-                    favoriteTrackIDs.map { GlobalID(serverID: serverID, remoteID: $0) },
-                    serverID: serverID
-                )
-            }
+        let store = catalogCoordinator.store
+        Task {
+            try? await store.replaceFavoriteTracks(
+                favoriteTrackIDs.map { GlobalID(serverID: serverID, remoteID: $0) },
+                serverID: serverID
+            )
         }
     }
 
-    /// 把服务器返回的流派并入本地流派（按名称小写归并，计数取较大值）。
-    private func mergeServerGenres(_ serverGenres: [Genre]) {
-        guard !serverGenres.isEmpty else { return }
-        var genreIndex: [String: Genre] = [:]
-        for g in catalog.genres { genreIndex[g.name.lowercased()] = g }
-        for g in serverGenres {
-            let key = g.name.lowercased()
-            if let existing = genreIndex[key] {
-                let count = max(existing.songCount, g.songCount)
-                let name = g.songCount >= existing.songCount ? g.name : existing.name
-                genreIndex[key] = Genre(name: name, songCount: count)
-            } else {
-                genreIndex[key] = g
+    func refreshLocalCatalogOverlay(previous: LocalCatalogOverlaySnapshot) {
+        catalog.refreshLocalOverlay(previous: previous)
+        refreshHomeSnapshots()
+    }
+
+    private func rebuildGenres() {
+        var byServer: [ServerID: [String: Genre]] = [:]
+        for track in catalog.tracks where track.serverID != LocalCatalogOverlay.localServerID {
+            for name in track.genres {
+                let key = name.lowercased()
+                byServer[track.serverID, default: [:]][key, default: Genre(name: name, songCount: 0)].songCount += 1
             }
         }
-        let merged = genreIndex.values.sorted {
-            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        for (serverID, genres) in serverGenres where catalog.isServerEnabled(serverID) {
+            for genre in genres {
+                let key = genre.name.lowercased()
+                if genre.songCount >= (byServer[serverID]?[key]?.songCount ?? 0) {
+                    byServer[serverID, default: [:]][key] = genre
+                }
+            }
         }
-        guard merged != catalog.genres else { return }
-        catalog.genres = merged
+        let remote = catalog.enabledAccounts.flatMap { Array(byServer[$0.id, default: [:]].values) }
+        catalog.genres = LocalCatalogOverlay.mergedGenres(remote: remote)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     // MARK: - 缓存管理（设置页）
@@ -6852,6 +6895,7 @@ public final class AuralisAppModel: ObservableObject {
     /// 清空歌词缓存。
     public func clearLyricsCache() async {
         await lyricsCache.clear()
+        loadedLyrics = [:]
         catalog.lyrics = [:]
         lyricsUnavailable = []
     }

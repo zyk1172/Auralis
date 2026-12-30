@@ -724,14 +724,14 @@ struct ServerSettingsPage: View {
     let theme: BuiltInTheme
     @State private var isAddingServer = false
     @State private var pingResult: Bool?
-    @State private var isRemovingServer = false
+    @State private var serverToRemove: ServerAccount?
     @State private var savedServers: [ServerAccount] = []
-    @State private var serverToSwitch: ServerAccount?
+    @State private var changingServers: Set<ServerID> = []
     @State private var serverToEdit: ServerAccount?
 
     var body: some View {
         SettingsDetailForm(title: String(localized: "服务器", bundle: .module), theme: theme) {
-            Section(String(localized: "当前服务器", bundle: .module)) {
+            Section(String(localized: "默认服务器", bundle: .module)) {
                 if model.catalogFallbackUsed {
                     Label {
                         Text(String(localized: "本地目录库打不开，当前运行在临时降级目录上：同步与搜索只对本次会话有效，请检查磁盘空间或应用支持目录。", bundle: .module))
@@ -753,7 +753,7 @@ struct ServerSettingsPage: View {
                         .font(.caption)
                         .foregroundStyle(pingResult ? theme.colorTokens.success.color : theme.colorTokens.error.color)
                     }
-                    Button(String(localized: "移除当前服务器（仅本机）", bundle: .module), role: .destructive) { isRemovingServer = true }
+                    Button(String(localized: "移除当前服务器（仅本机）", bundle: .module), role: .destructive) { serverToRemove = model.catalog.activeAccount }
                 }
             }
             Section(String(localized: "已保存的服务器", bundle: .module)) {
@@ -764,42 +764,26 @@ struct ServerSettingsPage: View {
             MoviePilotSettingsSection()
         }
         .task { await reloadServers() }
-        .sheet(isPresented: $isAddingServer) {
+        .sheet(isPresented: $isAddingServer, onDismiss: { Task { await reloadServers() } }) {
             ServerConnectionSheet(model: model, theme: theme)
         }
         .sheet(item: $serverToEdit) { server in
             ServerEditSheet(model: model, theme: theme, server: server) { await reloadServers() }
         }
-        .confirmationDialog(
-            serverToSwitch.map { String(localized: "切换到「\($0.displayName)」？", bundle: .module) } ?? String(localized: "切换服务器？", bundle: .module),
-            isPresented: Binding(get: { serverToSwitch != nil }, set: { if !$0 { serverToSwitch = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "切换", bundle: .module)) {
-                guard let server = serverToSwitch else { return }
-                serverToSwitch = nil
-                Task {
-                    await model.switchServer(serverID: server.id)
-                    await reloadServers()
-                }
-            }
-            Button(String(localized: "取消", bundle: .module), role: .cancel) { serverToSwitch = nil }
-        } message: {
-            Text(String(localized: "切换只影响本机资料库和播放会话，不会修改服务器数据。", bundle: .module))
-        }
-        .alert(String(localized: "移除服务器？", bundle: .module), isPresented: $isRemovingServer) {
+        .alert(String(localized: "移除服务器？", bundle: .module), isPresented: Binding(
+            get: { serverToRemove != nil }, set: { if !$0 { serverToRemove = nil } }
+        ), presenting: serverToRemove) { server in
             Button(String(localized: "移除", bundle: .module), role: .destructive) {
-                guard let serverID = model.catalog.activeServerID else { return }
                 Task {
-                    await model.catalogCoordinator.purgeLocalData(serverID: serverID)
-                    await model.removeServerLocally(serverID: serverID)
+                    await model.removeServerLocally(serverID: server.id)
                     await reloadServers()
                 }
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text(String(localized: "仅删除本机登录凭据、目录与缓存；服务器上的音乐、歌单和收藏不会被删除。", bundle: .module))
         }
+        .onChange(of: model.catalog.activeServerID) { _, _ in pingResult = nil }
     }
 
     @ViewBuilder
@@ -822,21 +806,39 @@ struct ServerSettingsPage: View {
 
     @ViewBuilder
     private func serverRow(_ server: ServerAccount) -> some View {
-        let active = model.catalog.activeServerID == server.id
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(server.displayName)
-                Text(active ? String(localized: "当前使用", bundle: .module) : (server.baseURL?.host ?? String(localized: "未设地址", bundle: .module)))
-                    .font(.caption)
-                    .foregroundStyle(active ? theme.colorTokens.success.color : theme.colorTokens.secondaryText.color)
+            Toggle(isOn: Binding(
+                get: { model.catalog.isServerEnabled(server.id) },
+                set: { enabled in
+                    changingServers.insert(server.id)
+                    Task {
+                        await model.setServerEnabled(enabled, serverID: server.id)
+                        changingServers.remove(server.id)
+                    }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(server.displayName)
+                    if model.catalog.activeServerID == server.id {
+                        Text(String(localized: "默认服务器", bundle: .module))
+                            .font(.caption)
+                            .foregroundStyle(theme.colorTokens.secondaryText.color)
+                    }
+                }
             }
-            Spacer()
+            .disabled(changingServers.contains(server.id) || model.serverConnectionState.isConnecting)
             Menu {
+                if model.catalog.isServerEnabled(server.id), model.catalog.activeServerID != server.id {
+                    Button(String(localized: "设为默认服务器", bundle: .module)) {
+                        Task { await model.switchServer(serverID: server.id) }
+                    }
+                }
                 Button(String(localized: "编辑服务器", bundle: .module)) { serverToEdit = server }
-                if !active { Button(String(localized: "切换到此服务器", bundle: .module)) { serverToSwitch = server } }
+                Button(String(localized: "移除", bundle: .module), role: .destructive) { serverToRemove = server }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
+            .accessibilityLabel(String(localized: "服务器操作", bundle: .module))
         }
     }
 

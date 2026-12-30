@@ -66,7 +66,7 @@ struct LibraryView: View {
                 let name = playlistRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
                 playlistToRename = nil
                 guard !name.isEmpty else { return }
-                Task { _ = await model.renamePlaylist(id: playlist.id, to: name) }
+                Task { _ = await model.renamePlaylist(globalID: playlist.globalID, to: name) }
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) {
                 playlistToRename = nil
@@ -87,7 +87,7 @@ struct LibraryView: View {
             Button(String(localized: "删除", bundle: .module), role: .destructive) {
                 guard let playlist = playlistToDelete else { return }
                 playlistToDelete = nil
-                Task { _ = await model.deletePlaylist(id: playlist.id) }
+                Task { _ = await model.deletePlaylist(globalID: playlist.globalID) }
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) {
                 playlistToDelete = nil
@@ -235,14 +235,14 @@ struct LibraryView: View {
                     colors: theme.colorTokens
                 )
             } else {
-                List(model.catalog.tracks) { track in
+                List(model.catalog.tracks, id: \.globalID) { track in
                     Button {
                         // 直接点“歌曲”列表必须建立可继续播放的上下文。
                         // 之前这里只 selectAndPlay 单曲，队列可能只有当前一首，
                         // 播放页“下一首”因此看起来有按钮却无法切歌。
                         model.playTrack(track, in: model.catalog.tracks)
                     } label: {
-                        TrackRow(track: track, isCurrent: track.isSame(as: model.currentTrack), isDownloaded: model.isDownloaded(track), theme: theme)
+                        TrackRow(track: track, isCurrent: track.isSame(as: model.currentTrack), isDownloaded: model.isDownloaded(track), theme: theme, source: model.sourceLabel(for: track.serverID))
                             .contentShape(Rectangle())
                     }
                         .buttonStyle(HapticPlainButtonStyle())
@@ -288,13 +288,13 @@ struct LibraryView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 142), spacing: AuralisSpacing.medium)], spacing: AuralisSpacing.large) {
-                        ForEach(model.catalog.albums) { album in
+                        ForEach(model.catalog.albums, id: \.globalID) { album in
                             Button {
                                 model.browseDestination = .album(album)
                             } label: {
                                 VStack(alignment: .leading, spacing: AuralisSpacing.xSmall) {
                                     GeometryReader { geo in
-                                        ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: max(geo.size.width, 1))
+                                        ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: max(geo.size.width, 1), serverID: album.serverID)
                                     }
                                     .aspectRatio(1, contentMode: .fit)
                                     .frame(minHeight: 1)
@@ -340,12 +340,12 @@ struct LibraryView: View {
                     colors: theme.colorTokens
                 )
             } else {
-                List(model.catalog.artists) { artist in
+                List(model.catalog.artists, id: \.globalID) { artist in
                     Button {
                         model.browseDestination = .artist(artist)
                     } label: {
                         HStack {
-                            ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 48, cornerRadius: 24)
+                            ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 48, serverID: artist.serverID, cornerRadius: 24)
                             VStack(alignment: .leading) {
                                 Text(artist.name).font(.headline)
                                 Text(String(localized: "\(artist.albumCount) 张专辑", bundle: .module))
@@ -601,7 +601,7 @@ struct LibraryView: View {
     /// 歌单封面：取歌单内第一首歌曲的封面（同一专辑多首歌曲共享封面）。
     private static func firstTrackArtworkKey(_ model: AuralisAppModel, _ playlist: Playlist) -> String? {
         guard let firstID = playlist.trackIDs.first else { return nil }
-        return model.catalog.tracks.first { $0.id == firstID }?.artworkKey
+        return model.catalog.tracks.first { $0.id == firstID && $0.serverID == playlist.serverID }?.artworkKey
     }
 
 
@@ -618,7 +618,7 @@ struct LibraryView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 142), spacing: AuralisSpacing.medium)], spacing: AuralisSpacing.large) {
-                        ForEach(model.catalog.playlists) { playlist in
+                        ForEach(model.catalog.playlists, id: \.globalID) { playlist in
                             Button {
                                 model.browseDestination = .playlist(playlist)
                             } label: {
@@ -629,7 +629,7 @@ struct LibraryView: View {
                                             .aspectRatio(1, contentMode: .fit)
                                         if let coverKey = Self.firstTrackArtworkKey(model, playlist) {
                                             GeometryReader { geo in
-                                                ArtworkView(title: playlist.name, artworkKey: coverKey, colors: theme.colorTokens, size: max(geo.size.width, 1))
+                                                ArtworkView(title: playlist.name, artworkKey: coverKey, colors: theme.colorTokens, size: max(geo.size.width, 1), serverID: playlist.serverID)
                                             }
                                             .aspectRatio(1, contentMode: .fit)
                                             .frame(minHeight: 1)
@@ -641,6 +641,9 @@ struct LibraryView: View {
                                         }
                                     }
                                     Text(playlist.name).font(.headline).lineLimit(1)
+                                    if let source = model.sourceLabel(for: playlist.serverID) {
+                                        Text(source).font(.caption).foregroundStyle(theme.colorTokens.secondaryText.color)
+                                    }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .foregroundStyle(theme.colorTokens.primaryText.color)
@@ -673,7 +676,7 @@ struct LibraryView: View {
         }
 
         Button {
-            Task { _ = await model.duplicatePlaylist(id: playlist.id) }
+            Task { _ = await model.duplicatePlaylist(globalID: playlist.globalID) }
         } label: {
             Label(String(localized: "复制歌单", bundle: .module), systemImage: "plus.square.on.square")
         }
@@ -694,7 +697,7 @@ struct LibraryView: View {
             }
 
             Button {
-                Task { await model.removeDuplicateSongs(from: playlist.id) }
+                Task { await model.removeDuplicateSongs(from: playlist.globalID) }
             } label: {
                 Label(String(localized: "去重歌曲", bundle: .module), systemImage: "sparkles")
             }
@@ -718,7 +721,7 @@ struct LibraryView: View {
                     colors: theme.colorTokens
                 )
             } else {
-                List(model.favoriteTracks) { track in
+                List(model.favoriteTracks, id: \.globalID) { track in
                     Button {
                         // 收藏列表同样作为一个真实播放上下文，下一首沿收藏顺序推进。
                         model.playTrack(track, in: model.favoriteTracks)
@@ -772,15 +775,16 @@ struct TrackRow: View {
     let isCurrent: Bool
     var isDownloaded: Bool = false
     let theme: BuiltInTheme
+    var source: String? = nil
 
     var body: some View {
         HStack(spacing: AuralisSpacing.medium) {
-            ArtworkView(title: track.albumTitle, artworkKey: track.artworkKey, colors: theme.colorTokens, size: 48, cornerRadius: 10)
+            ArtworkView(title: track.albumTitle, artworkKey: track.artworkKey, colors: theme.colorTokens, size: 48, serverID: track.serverID, cornerRadius: 10)
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
                     .font(.body.weight(isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? theme.colorTokens.accent.color : theme.colorTokens.primaryText.color)
-                Text(String(localized: "\(track.artistName) · \(track.albumTitle)", bundle: .module))
+                Text([track.artistName, track.albumTitle, source].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(theme.colorTokens.secondaryText.color)
                     .lineLimit(1)
