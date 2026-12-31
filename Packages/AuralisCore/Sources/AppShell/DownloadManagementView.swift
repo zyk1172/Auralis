@@ -187,7 +187,7 @@ struct DownloadActivityRow: View {
 
     var body: some View {
         HStack(spacing: AuralisSpacing.medium) {
-            ArtworkView(title: track.title, artworkKey: track.artworkKey, colors: theme.colorTokens, size: 44)
+            ArtworkView(title: track.title, artworkKey: track.artworkKey, colors: theme.colorTokens, size: 44, serverID: track.serverID)
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(track.title)

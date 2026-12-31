@@ -15,8 +15,8 @@ Auralis 不提供官方音乐内容或音乐服务器；使用者需要自行管
 - Local music：本地音乐是一等数据源，不再伪装成 OpenSubsonic 服务器。Apple 使用本地文件
   URL / security-scoped access，Android 使用 SAF；没有活动服务器时，Library/Search 仍可作为
   纯本地播放器使用。
-- Unified catalog：有活动服务器时，用户可见的 Library/Search/Agent 会组合“当前服务器 +
-  本地音乐”；其他已保存服务器仍保持隔离，服务器写操作也不会错误落到本地来源。
+- Unified catalog：Apple 端可同时启用多台 OpenSubsonic 服务器，在资料库、搜索和助手中浏览启用的来源与本地音乐。
+  Android 使用当前服务器与本地音乐。播放和服务器写入按实体所属来源处理。
 - Downloads：服务器下载完成后会获得稳定的本地 canonical 身份，同时保留原远端 Global ID
   作为兼容别名；iOS/iPadOS 还会把同一份音频整理到 Files 可见的 `LocalMusic` 标准单曲文件夹，
   不额外复制一份音频。
@@ -92,6 +92,13 @@ macOS 继续使用用户显式选择的 security-scoped 文件夹来源，授权
 Android 使用持久化 SAF tree URI 管理本地文件夹；Mobile 与 TV 共享本地音乐运行时与统一资料库。
 无活动 OpenSubsonic 服务器时仍可进入本地 Library/Search/Assistant 读路径。本次 iOS/iPadOS
 Files 可见下载 package 与“导入歌曲”改动不改变 Android 的 SAF 存储行为。
+
+## Apple 多服务器
+
+在 iPhone、iPad 或 Mac 的「设置 → 服务器」中，分别打开要使用的服务器开关。新添加并连接成功的服务器会自动启用，
+原先启用的服务器会继续出现在资料库。空白歌单默认创建在标为「默认服务器」的服务器上，可在服务器行菜单中更改。
+选中已有歌曲或歌单时，App 会使用其所属服务器。关闭开关会从资料库和后续播放队列中移除该来源，
+本机保存的配置和离线目录仍可用于重新启用。关闭全部服务器后可以继续使用本地音乐。
 
 ## Platforms
 

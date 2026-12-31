@@ -54,6 +54,7 @@ struct MacAlbumView: View {
                 artworkKey: album.artworkKey,
                 colors: theme.colorTokens,
                 size: 250,
+                serverID: album.serverID,
                 cornerRadius: 12
             )
             .shadow(color: .black.opacity(0.18), radius: 5, y: 2)

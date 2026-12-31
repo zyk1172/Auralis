@@ -1515,7 +1515,7 @@ struct BrowseDetailSheet: View {
     /// 从歌单总览左滑后暂存目标；确认后才会删除服务器歌单。
     @State private var playlistPendingDeletion: Playlist?
     @State private var isManagingPlaylists = false
-    @State private var selectedPlaylistIDs: Set<PlaylistID> = []
+    @State private var selectedPlaylistIDs: Set<GlobalID> = []
     @State private var playlistSortOrder: PlaylistSortOrder = .nameAscending
     @State private var confirmsBatchPlaylistDeletion = false
     /// 分类详情改为按需解析：路由只携带身份，这里保存解析结果与错误，避免
@@ -1548,7 +1548,7 @@ struct BrowseDetailSheet: View {
             if let loaded = model.playlistTracks[GlobalID(serverID: playlist.serverID, remoteID: playlist.id.rawValue)], !loaded.isEmpty {
                 return loaded
             }
-            return playlist.trackIDs.compactMap { id in model.catalog.tracks.first { $0.id == id } }
+            return playlist.trackIDs.compactMap { id in model.catalog.tracks.first { $0.id == id && $0.serverID == playlist.serverID } }
             case .favorites:
                 return model.homeFavoriteTracks
             case .mostPlayed:
@@ -1675,7 +1675,7 @@ struct BrowseDetailSheet: View {
         #endif
         .onAppear {
             if case let .playlist(playlist) = destination {
-                model.loadPlaylistTracks(playlistID: playlist.id)
+                model.loadPlaylistTracks(globalID: playlist.globalID)
             } else if case let .genre(genre) = destination, model.tracks(for: genre).isEmpty {
                 // 本地按流派筛选为空时，从服务器按流派拉取真实歌曲
                 // （Navidrome 等服务器 getGenres 常为空，但按流派列专辑可用）。
@@ -1708,7 +1708,7 @@ struct BrowseDetailSheet: View {
                 guard let playlist = currentPlaylist else { return }
                 let name = currentPlaylistRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { return }
-                Task { _ = await model.renamePlaylist(id: playlist.id, to: name) }
+                Task { _ = await model.renamePlaylist(globalID: playlist.globalID, to: name) }
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) {}
         } message: {
@@ -1743,7 +1743,7 @@ struct BrowseDetailSheet: View {
                 guard let playlist = currentPlaylistPendingDeletion else { return }
                 currentPlaylistPendingDeletion = nil
                 Task {
-                    if await model.deletePlaylist(id: playlist.id) {
+                    if await model.deletePlaylist(globalID: playlist.globalID) {
                         dismiss()
                     }
                 }
@@ -1870,7 +1870,7 @@ struct BrowseDetailSheet: View {
                 Label(String(localized: "随机播放", bundle: .module), systemImage: "shuffle")
             }
             Button {
-                Task { _ = await model.duplicatePlaylist(id: playlist.id) }
+                Task { _ = await model.duplicatePlaylist(globalID: playlist.globalID) }
             } label: {
                 Label(String(localized: "复制歌单", bundle: .module), systemImage: "plus.square.on.square")
             }
@@ -1890,7 +1890,7 @@ struct BrowseDetailSheet: View {
                     Label(String(localized: "重命名", bundle: .module), systemImage: "pencil")
                 }
                 Button {
-                    Task { await model.removeDuplicateSongs(from: playlist.id) }
+                    Task { await model.removeDuplicateSongs(from: playlist.globalID) }
                 } label: {
                     Label(String(localized: "去重歌曲", bundle: .module), systemImage: "sparkles")
                 }
@@ -1942,7 +1942,7 @@ struct BrowseDetailSheet: View {
                     if selectedPlaylistIDs.count == sortedPlaylists.count {
                         selectedPlaylistIDs.removeAll()
                     } else {
-                        selectedPlaylistIDs = Set(sortedPlaylists.map(\.id))
+                        selectedPlaylistIDs = Set(sortedPlaylists.map(\.globalID))
                     }
                 }
                 .disabled(sortedPlaylists.isEmpty || isDeletingPlaylists)
@@ -1987,7 +1987,7 @@ struct BrowseDetailSheet: View {
         isDeletingPlaylists = true
         Task {
             for id in ids {
-                _ = await model.deletePlaylist(id: id)
+                _ = await model.deletePlaylist(globalID: id)
             }
             selectedPlaylistIDs.removeAll()
             isDeletingPlaylists = false
@@ -2137,7 +2137,7 @@ struct BrowseDetailSheet: View {
                 .padding(.vertical, AuralisSpacing.xSmall)
             }
             Section(String(localized: "歌曲", bundle: .module)) {
-                ForEach(tracks) { track in
+                ForEach(tracks, id: \.globalID) { track in
                     Button {
                         model.queue = model.uniquedTracks(tracks)
                         model.selectAndPlay(track)
@@ -2157,13 +2157,13 @@ struct BrowseDetailSheet: View {
 
     /// 歌单总览：点选进入歌单内的歌曲清单。
     private var playlistList: some View {
-        List(sortedPlaylists) { playlist in
+        List(sortedPlaylists, id: \.globalID) { playlist in
             if isManagingPlaylists {
                 Button {
-                    if selectedPlaylistIDs.contains(playlist.id) {
-                        selectedPlaylistIDs.remove(playlist.id)
+                    if selectedPlaylistIDs.contains(playlist.globalID) {
+                        selectedPlaylistIDs.remove(playlist.globalID)
                     } else {
-                        selectedPlaylistIDs.insert(playlist.id)
+                        selectedPlaylistIDs.insert(playlist.globalID)
                     }
                 } label: {
                     playlistRow(playlist, showsSelection: true)
@@ -2198,7 +2198,7 @@ struct BrowseDetailSheet: View {
             Button(String(localized: "删除", bundle: .module), role: .destructive) {
                 guard let playlist = playlistPendingDeletion else { return }
                 playlistPendingDeletion = nil
-                Task { _ = await model.deletePlaylist(id: playlist.id) }
+                Task { _ = await model.deletePlaylist(globalID: playlist.globalID) }
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) { playlistPendingDeletion = nil }
         } message: {
@@ -2233,11 +2233,11 @@ struct BrowseDetailSheet: View {
     private func playlistRow(_ playlist: Playlist, showsSelection: Bool) -> some View {
         HStack(spacing: AuralisSpacing.medium) {
             if showsSelection {
-                Image(systemName: selectedPlaylistIDs.contains(playlist.id) ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selectedPlaylistIDs.contains(playlist.id) ? theme.colorTokens.accent.color : theme.colorTokens.secondaryText.color)
+                Image(systemName: selectedPlaylistIDs.contains(playlist.globalID) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selectedPlaylistIDs.contains(playlist.globalID) ? theme.colorTokens.accent.color : theme.colorTokens.secondaryText.color)
             }
             if let coverKey = playlistCoverKey(model, playlist) {
-                ArtworkView(title: playlist.name, artworkKey: coverKey, colors: theme.colorTokens, size: 40, cornerRadius: 8)
+                ArtworkView(title: playlist.name, artworkKey: coverKey, colors: theme.colorTokens, size: 40, serverID: playlist.serverID, cornerRadius: 8)
             } else {
                 Image(systemName: "music.note.list")
                     .font(.title3)
@@ -2270,7 +2270,7 @@ struct BrowseDetailSheet: View {
 
     /// 常听艺术家列表：按真实播放次数降序，点选进入艺术家详情。
     private var artistList: some View {
-        List(model.homeTopArtists) { artist in
+        List(model.homeTopArtists, id: \.globalID) { artist in
             NavigationLink {
                 BrowseDetailSheet(
                     destination: .artist(artist),
@@ -2280,11 +2280,11 @@ struct BrowseDetailSheet: View {
                 )
             } label: {
                 HStack(spacing: AuralisSpacing.medium) {
-                    ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 44, cornerRadius: AuralisRadius.small)
+                    ArtworkView(title: artist.name, artworkKey: artist.artworkKey, colors: theme.colorTokens, size: 44, serverID: artist.serverID, cornerRadius: AuralisRadius.small)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(artist.name)
                             .foregroundStyle(theme.colorTokens.primaryText.color)
-                        Text(String(localized: "\(model.homeTopArtistPlayCounts[artist.id] ?? 0) 次播放", bundle: .module))
+                        Text(String(localized: "\(model.homePlayCount(for: artist)) 次播放", bundle: .module))
                             .font(.caption)
                             .foregroundStyle(theme.colorTokens.secondaryText.color)
                     }
@@ -2301,7 +2301,7 @@ struct BrowseDetailSheet: View {
 
     /// 常听专辑列表：按真实播放次数降序，点选进入专辑详情。
     private var albumList: some View {
-        List(model.homeTopAlbums) { album in
+        List(model.homeTopAlbums, id: \.globalID) { album in
             NavigationLink {
                 BrowseDetailSheet(
                     destination: .album(album),
@@ -2311,7 +2311,7 @@ struct BrowseDetailSheet: View {
                 )
             } label: {
                 HStack(spacing: AuralisSpacing.medium) {
-                    ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: 44, cornerRadius: AuralisRadius.small)
+                    ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: 44, serverID: album.serverID, cornerRadius: AuralisRadius.small)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(album.title)
                             .foregroundStyle(theme.colorTokens.primaryText.color)
@@ -2319,7 +2319,7 @@ struct BrowseDetailSheet: View {
                             .font(.caption)
                             .foregroundStyle(theme.colorTokens.secondaryText.color)
                             .lineLimit(1)
-                        Text(String(localized: "\(model.homeTopAlbumPlayCounts[album.id] ?? 0) 次播放", bundle: .module))
+                        Text(String(localized: "\(model.homePlayCount(for: album)) 次播放", bundle: .module))
                             .font(.caption)
                             .foregroundStyle(theme.colorTokens.secondaryText.color)
                     }
@@ -2354,7 +2354,7 @@ private struct PlaylistTracksView: View {
         if let loaded = model.playlistTracks[GlobalID(serverID: playlist.serverID, remoteID: playlist.id.rawValue)], !loaded.isEmpty {
             return loaded
         }
-        return playlist.trackIDs.compactMap { id in model.catalog.tracks.first { $0.id == id } }
+        return playlist.trackIDs.compactMap { id in model.catalog.tracks.first { $0.id == id && $0.serverID == playlist.serverID } }
     }
 
     private var isLoading: Bool {
@@ -2366,6 +2366,39 @@ private struct PlaylistTracksView: View {
     @State private var isDeleting = false
     @State private var isDuplicating = false
     @Environment(\.dismiss) private var dismiss
+
+    private var playlistTracksList: some View {
+        let visibleTracks = tracks
+        return List {
+            ForEach(visibleTracks.indices, id: \.self) { index in
+                playlistTrackRow(visibleTracks[index], index: index, tracks: visibleTracks)
+            }
+            .onDelete { offsets in
+                let ids = visibleTracks.map(\.id)
+                Task {
+                    _ = await model.removeFromPlaylist(globalID: playlist.globalID, atIndices: Array(offsets), expectedTracks: ids)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .reportsBottomDockScroll(source: .browseDetail)
+    }
+
+    private func playlistTrackRow(_ track: Track, index: Int, tracks: [Track]) -> some View {
+        Button {
+            model.queue = tracks
+            if model.queueStore.count == tracks.count, model.queueStore.entries.indices.contains(index) {
+                model.playQueueEntry(id: model.queueStore.entries[index].id)
+            } else {
+                model.playTrack(track, in: tracks)
+            }
+        } label: {
+            TrackRow(track: track, isCurrent: track.isSame(as: model.currentTrack), theme: theme)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(HapticPlainButtonStyle())
+        .accessibilityLabel(String(localized: "播放《\(track.title)》，艺术家 \(track.artistName)", bundle: .module))
+    }
 
     var body: some View {
         Group {
@@ -2379,26 +2412,7 @@ private struct PlaylistTracksView: View {
                     colors: theme.colorTokens
                 )
             } else {
-                List {
-                    ForEach(tracks) { track in
-                        Button {
-                            model.queue = model.uniquedTracks(tracks)
-                            model.selectAndPlay(track)
-                        } label: {
-                            TrackRow(track: track, isCurrent: track.isSame(as: model.currentTrack), theme: theme)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(HapticPlainButtonStyle())
-                        .accessibilityLabel(String(localized: "播放《\(track.title)》，艺术家 \(track.artistName)", bundle: .module))
-                    }
-                    .onDelete { offsets in
-                        // 滑动删除：把服务器歌单里的对应曲目移除（同步到服务器 + 本地目录）。
-                        let indices = Array(offsets)
-                        Task { _ = await model.removeFromPlaylist(id: playlist.id, atIndices: indices) }
-                    }
-                }
-                .listStyle(.plain)
-                .reportsBottomDockScroll(source: .browseDetail)
+                playlistTracksList
             }
         }
         .navigationTitle(playlist.name)
@@ -2411,7 +2425,7 @@ private struct PlaylistTracksView: View {
                     Button {
                         isDuplicating = true
                         Task {
-                            _ = await model.duplicatePlaylist(id: playlist.id)
+                            _ = await model.duplicatePlaylist(globalID: playlist.globalID)
                             isDuplicating = false
                         }
                     } label: { Label(isDuplicating ? String(localized: "复制中…", bundle: .module) : String(localized: "复制歌单", bundle: .module), systemImage: "plus.square.on.square") }
@@ -2430,7 +2444,7 @@ private struct PlaylistTracksView: View {
                             isRenaming = true
                         } label: { Label(String(localized: "重命名", bundle: .module), systemImage: "pencil") }
                         Button {
-                            Task { await model.removeDuplicateSongs(from: playlist.id) }
+                            Task { await model.removeDuplicateSongs(from: playlist.globalID) }
                         } label: { Label(String(localized: "去重歌曲", bundle: .module), systemImage: "sparkles") }
                         Divider()
                         Button(role: .destructive) {
@@ -2448,7 +2462,7 @@ private struct PlaylistTracksView: View {
             Button(String(localized: "保存", bundle: .module)) {
                 let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !name.isEmpty {
-                    Task { _ = await model.renamePlaylist(id: playlist.id, to: name) }
+                    Task { _ = await model.renamePlaylist(globalID: playlist.globalID, to: name) }
                 }
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) {}
@@ -2462,7 +2476,7 @@ private struct PlaylistTracksView: View {
         ) {
             Button(String(localized: "删除", bundle: .module), role: .destructive) {
                 Task {
-                    _ = await model.deletePlaylist(id: playlist.id)
+                    _ = await model.deletePlaylist(globalID: playlist.globalID)
                     dismiss()
                 }
             }
@@ -2470,7 +2484,7 @@ private struct PlaylistTracksView: View {
         } message: {
             Text(String(localized: "服务器上的歌单也会被删除，此操作不可撤销。", bundle: .module))
         }
-        .onAppear { model.loadPlaylistTracks(playlistID: playlist.id) }
+        .onAppear { model.loadPlaylistTracks(globalID: playlist.globalID) }
     }
 }
 
@@ -2479,5 +2493,5 @@ private struct PlaylistTracksView: View {
 @MainActor
 private func playlistCoverKey(_ model: AuralisAppModel, _ playlist: Playlist) -> String? {
     guard let firstID = playlist.trackIDs.first else { return nil }
-    return model.catalog.tracks.first { $0.id == firstID }?.artworkKey
+    return model.catalog.tracks.first { $0.id == firstID && $0.serverID == playlist.serverID }?.artworkKey
 }

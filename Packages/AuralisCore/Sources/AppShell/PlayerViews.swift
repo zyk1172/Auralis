@@ -2283,10 +2283,14 @@ struct AddToPlaylistSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var feedback: String?
 
+    private var playlists: [Playlist] {
+        model.catalog.playlists.filter { $0.serverID == track.serverID && !$0.isReadOnly }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if model.catalog.playlists.isEmpty {
+                if playlists.isEmpty {
                     AuralisEmptyState(
                         icon: "music.note.list",
                         title: String(localized: "还没有歌单", bundle: .module),
@@ -2294,7 +2298,7 @@ struct AddToPlaylistSheet: View {
                         colors: theme.colorTokens
                     )
                 } else {
-                    List(model.catalog.playlists) { playlist in
+                    List(playlists) { playlist in
                         Button {
                             add(to: playlist)
                         } label: {

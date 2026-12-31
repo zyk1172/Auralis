@@ -114,6 +114,9 @@ public struct AgentToolkit {
         privacyPermissions: AIPrivacyPermissions,
         recommendationIndexExecutionRegistry: RecommendationIndexExecutionRegistry
     ) async throws -> ToolResult {
+        let legacyServerScope = serverID.map { Set([$0]) }
+        let enabledServerScope = await bridge.enabledServerIDs ?? legacyServerScope
+        let enabledServerIDs = enabledServerScope ?? []
         let allowsMetadata = privacyPermissions.allowsMetadata
         let allowsHistory = privacyPermissions.allowsPlaybackHistory
         let allowsLyrics = privacyPermissions.allowsLyrics
@@ -140,35 +143,35 @@ public struct AgentToolkit {
             )
         case "searchTracks":
             let q = try require(call, "q")
-            let list = try await catalog.unifiedSearchTracks(query: q, activeServerID: serverID)
+            let list = try await catalog.unifiedSearchTracks(query: q, enabledServerIDs: enabledServerIDs)
             return .ok(call, descriptor, "找到 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "searchAlbums":
             let q = try require(call, "q")
-            let list = try await catalog.unifiedSearchAlbums(query: q, activeServerID: serverID)
+            let list = try await catalog.unifiedSearchAlbums(query: q, enabledServerIDs: enabledServerIDs)
             return .ok(call, descriptor, "找到 \(list.count) 张专辑", .albumCards(list.map { AlbumCard(globalID: $0.globalID, title: $0.title, artistName: $0.artistName) }))
         case "searchArtists":
             let q = try require(call, "q")
-            let list = try await catalog.unifiedSearchArtists(query: q, activeServerID: serverID)
+            let list = try await catalog.unifiedSearchArtists(query: q, enabledServerIDs: enabledServerIDs)
             let cards = list.prefix(30).map {
                 ArtistCard(globalID: $0.globalID, name: $0.name, albumCount: $0.albumCount)
             }
             return .ok(call, descriptor, "找到 \(list.count) 位艺术家", .artistCards(Array(cards)))
         case "getTrack":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             guard let track = try await catalog.getTrack(gid) else {
                 return .fail(call, descriptor, "单曲不存在")
             }
             return .ok(call, descriptor, track.title, .text("\(track.title) · \(track.artistName)"))
         case "getAlbum":
-            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
+            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverScope: enabledServerScope)
             guard let album = try await catalog.getAlbum(gid) else { return .fail(call, descriptor, "专辑不存在") }
             return .ok(call, descriptor, "已获取专辑", .albumCards([AlbumCard(globalID: gid, title: album.title, artistName: album.artistName)]))
         case "getArtist":
-            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverID: serverID)
+            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverScope: enabledServerScope)
             guard let artist = try await catalog.getArtist(gid) else { return .fail(call, descriptor, "艺术家不存在") }
             return .ok(call, descriptor, "已获取艺术家", .artistCards([ArtistCard(globalID: gid, name: artist.name, albumCount: artist.albumCount)]))
         case "getFavorites":
-            let list = try await catalog.unifiedFavorites(activeServerID: serverID)
+            let list = try await catalog.unifiedFavorites(enabledServerIDs: enabledServerIDs)
             return .ok(call, descriptor, "收藏 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "getRecentHistory":
             let limit = (try? intParam(call, "limit")) ?? 50
@@ -182,7 +185,7 @@ public struct AgentToolkit {
             let list = try await catalog.getDownloadedTracks(serverID: serverID)
             return .ok(call, descriptor, "已下载 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "getSimilarTracks":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             let list = try await catalog.getSimilarTracks(gid)
             return .ok(call, descriptor, "相似 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "getCurrentTrack":
@@ -196,7 +199,7 @@ public struct AgentToolkit {
 
         // MARK: 最终展示协议
         case "result_present_tracks":
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             var resolvedCards: [TrackCard] = []
             for id in gids {
                 if let track = try? await catalog.getTrack(id) {
@@ -212,7 +215,7 @@ public struct AgentToolkit {
 
         // MARK: Playback
         case "playTrack":
-            let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
+            let gid = try parsePlaybackTrackID(call, "trackID", serverScope: enabledServerScope)
             let localTrack = try? await catalog.getTrack(gid)
             let detail = allowsMetadata ? localTrack.map { "\($0.title) · \($0.artistName)" } ?? "在线曲目" : "已开始播放"
             // 本地目录没有这首歌时直接走服务器在线流播，不要求先同步/下载。
@@ -232,14 +235,14 @@ public struct AgentToolkit {
             }
             return mutationToolResult(call, descriptor, await bridge.playTrackWithReceipt(globalID: gid), payload: .actionPreview(title: "播放", detail: detail))
         case "playAlbum":
-            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
+            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverScope: enabledServerScope)
             let album = try? await catalog.getAlbum(gid)
             let detail = allowsMetadata
                 ? album.map { "\($0.title) · \($0.artistName)" } ?? "专辑"
                 : "已开始播放专辑"
             return mutationToolResult(call, descriptor, await bridge.playAlbumWithReceipt(globalID: gid), payload: .actionPreview(title: "播放专辑", detail: detail))
         case "playPlaylist":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             let playlistName = (try? await catalog.getPlaylist(gid))??.0.name ?? "歌单"
             let detail = allowsMetadata ? playlistName : "已开始播放歌单"
             return mutationToolResult(call, descriptor, await bridge.playPlaylistWithReceipt(globalID: gid), payload: .actionPreview(title: "播放歌单", detail: detail))
@@ -255,13 +258,13 @@ public struct AgentToolkit {
         case "previous":
             return mutationToolResult(call, descriptor, await bridge.previous())
         case "addToQueue":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.addToQueue(globalID: gid))
         case "playNext":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.playNext(globalID: gid))
         case "replaceQueue":
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.replaceQueue(globalIDs: gids))
         case "removeFromQueue", "queue_remove":
             let index = try intParam(call, "index")
@@ -275,7 +278,7 @@ public struct AgentToolkit {
 
         // MARK: Playlist
         case "listPlaylists", "playlist_list":
-            let list = try await catalog.listPlaylists(serverID: serverID)
+            let list = try await catalog.listPlaylists().filter { enabledServerIDs.contains($0.globalID.serverID) }
             if list.isEmpty {
                 return .ok(call, descriptor, "歌单 0 个", .text("当前没有歌单"))
             }
@@ -291,7 +294,7 @@ public struct AgentToolkit {
             }
             return .ok(call, descriptor, "歌单 \(list.count) 个", .playlistCards(Array(cards)))
         case "getPlaylist":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             guard let (playlist, tracks) = try await catalog.getPlaylist(gid) else {
                 return .fail(call, descriptor, "歌单不存在")
             }
@@ -306,13 +309,13 @@ public struct AgentToolkit {
                 catalog: catalog
             )
         case "renamePlaylist", "playlist_rename":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             let name = try require(call, "name")
             return mutationToolResult(call, descriptor, await bridge.renamePlaylist(globalID: gid, name: name))
         case "addTracksToPlaylist":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             try await requireReadOnlyPlaylist(gid, catalog: catalog)
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             return await addTracksToPlaylistToolResult(
                 call,
                 descriptor: descriptor,
@@ -322,25 +325,25 @@ public struct AgentToolkit {
                 catalog: catalog
             )
         case "removeTracksFromPlaylist", "playlist_remove_songs":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             try await requireReadOnlyPlaylist(gid, catalog: catalog)
             let indices = try intsParam(call, "indices")
             return mutationToolResult(call, descriptor, await bridge.removeTracksFromPlaylist(playlistGID: gid, atIndices: indices))
         case "reorderPlaylist", "playlist_move":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             try await requireReadOnlyPlaylist(gid, catalog: catalog)
             let from = try intParam(call, "from")
             let to = try intParam(call, "to")
             return mutationToolResult(call, descriptor, await bridge.reorderPlaylist(playlistGID: gid, from: from, to: to))
         case "duplicatePlaylist", "playlist_duplicate":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.duplicatePlaylist(playlistGID: gid))
         case "mergePlaylists", "playlist_merge":
-            let gids = try await requirePlaylistIDs(call, "sourceIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requirePlaylistIDs(call, "sourceIDs", catalog: catalog, serverScope: enabledServerScope)
             let name = try require(call, "name")
             return mutationToolResult(call, descriptor, await bridge.mergePlaylists(sourceGIDs: gids, into: name))
         case "deletePlaylist", "playlist_delete":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             let resolved = try await catalog.getPlaylist(gid)
             guard let playlist = resolved?.0 else {
                 return .fail(call, descriptor, "歌单不存在，未执行删除")
@@ -370,32 +373,32 @@ public struct AgentToolkit {
 
         // MARK: Annotation
         case "likeTrack":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.likeTrack(globalID: gid))
         case "unlikeTrack":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.unlikeTrack(globalID: gid))
         case "favoriteAlbum":
-            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
+            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.favoriteAlbum(globalID: gid))
         case "unfavoriteAlbum":
-            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
+            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.unfavoriteAlbum(globalID: gid))
         case "favoriteArtist":
-            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverID: serverID)
+            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.favoriteArtist(globalID: gid))
         case "unfavoriteArtist":
-            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverID: serverID)
+            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.unfavoriteArtist(globalID: gid))
         case "setRating":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             let rating = try intParam(call, "rating")
             return mutationToolResult(call, descriptor, await bridge.setRating(globalID: gid, rating: min(max(rating, 1), 5)))
         case "clearRating":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.clearRating(globalID: gid))
         case "rating_set":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             // value 是 integer schema；intParam 优先 call.int（原生 number 4.0 → 4），
             // 避免走字符串投影 "4.0" 导致 Int 失败而误判为清除评分。
             let value = try intParam(call, "value")
@@ -404,7 +407,7 @@ public struct AgentToolkit {
             }
             return mutationToolResult(call, descriptor, await bridge.clearRating(globalID: gid))
         case "preference_set_disliked":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             let value = try boolParam(call, "value")
             guard ToolExecutionContext.permitsMutationCommit else {
                 return .fail(call, descriptor, "所属 AI 运行已取消，未修改偏好")
@@ -432,7 +435,7 @@ public struct AgentToolkit {
             let rawTrackID = call.optionalString("trackID")?.trimmingCharacters(in: .whitespacesAndNewlines)
             let track: Track
             if let rawTrackID, !rawTrackID.isEmpty {
-                let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
+                let gid = try parsePlaybackTrackID(call, "trackID", serverScope: enabledServerScope)
                 guard let found = try await catalog.getTrack(gid) else {
                     return .fail(call, descriptor, "找不到歌曲；请先用 library_search 获取真实 trackID")
                 }
@@ -514,7 +517,7 @@ public struct AgentToolkit {
             // display text.
             let index = try await catalog.makeCatalogIndex(serverID: serverID)
             let favoriteText = allowsFavoritesAndRatings
-                ? "、\(try await catalog.unifiedFavorites(activeServerID: serverID).count) 首收藏"
+                ? "、\(try await catalog.unifiedFavorites(enabledServerIDs: enabledServerIDs).count) 首收藏"
                 : ""
             return .ok(call, descriptor, "\(index.songCount) 首歌曲、\(index.artistCount) 位艺术家、\(index.albumCount) 张专辑\(favoriteText)",
                        .text("\(index.songCount) 首歌曲 · \(index.artistCount) 位艺术家 · \(index.albumCount) 张专辑\(favoriteText)"))
@@ -590,7 +593,7 @@ public struct AgentToolkit {
                 }
             }
             if kind == "playlist" || kind == "all" {
-                let playlists = try await catalog.listPlaylists(serverID: serverID)
+                let playlists = try await catalog.listPlaylists().filter { enabledServerIDs.contains($0.globalID.serverID) }
                 let hits = playlists.filter { $0.name.localizedCaseInsensitiveContains(query) }
                 if !hits.isEmpty {
                     return .ok(call, descriptor, "歌单 \(hits.count) 个", .playlistCards(hits.prefix(safeLimit).map {
@@ -635,7 +638,7 @@ public struct AgentToolkit {
                 }
             }
             if kind == "playlist" || kind == "all" {
-                let playlists = try await catalog.listPlaylists(serverID: serverID)
+                let playlists = try await catalog.listPlaylists().filter { enabledServerIDs.contains($0.globalID.serverID) }
                 let hits = playlists.filter { $0.name.localizedCaseInsensitiveContains(query) }
                 if !hits.isEmpty {
                     return .ok(call, descriptor, "解析到歌单 \(min(hits.count, limit)) 个", .playlistCards(hits.prefix(limit).map {
@@ -645,7 +648,7 @@ public struct AgentToolkit {
             }
             return .fail(call, descriptor, "没有解析到匹配的实体")
         case "library_get_songs_batch":
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             var tracks: [Track] = []
             for gid in gids {
                 if let track = try await catalog.getTrack(gid) { tracks.append(track) }
@@ -666,14 +669,14 @@ public struct AgentToolkit {
             // playableOnly 已弃用（deprecated）：不因瞬时未缓存 streamURL 排除可播放歌曲。
             _ = (try? boolParam(call, "playableOnly")) ?? false
             let sort = (try? require(call, "sort"))?.lowercased() ?? "popularityProxy"
-            var tracks = try await catalog.unifiedTracks(activeServerID: serverID)
+            var tracks = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
             // Favorite filtering is a local query predicate, not an external
             // disclosure permission. `allTracks` materializes the track
             // payload and therefore does not include the separate favorites
             // table; always load the local IDs so an explicit favoritesOnly
             // request works even when the Provider is not allowed to receive
             // favorites/ratings.
-            let favoriteIDs = Set((try? await catalog.unifiedFavorites(activeServerID: serverID))?.map(\.globalID) ?? [])
+            let favoriteIDs = Set((try? await catalog.unifiedFavorites(enabledServerIDs: enabledServerIDs))?.map(\.globalID) ?? [])
             let gidOf: (Track) -> GlobalID = { GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue) }
             if favoritesOnly {
                 tracks = tracks.filter { $0.isFavorite || favoriteIDs.contains(gidOf($0)) }
@@ -809,7 +812,7 @@ public struct AgentToolkit {
             return .ok(call, descriptor, summary, .trackCards(cards))
 
         case "library_get_song":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             guard let track = try await catalog.getTrack(gid) else { return .fail(call, descriptor, "单曲不存在") }
             let downloaded = (try? await catalog.getDownloadedTracks(serverID: serverID).contains { $0.globalID == gid }) ?? false
             return .ok(call, descriptor, track.title, .text(Self.songDetailLine(
@@ -821,7 +824,7 @@ public struct AgentToolkit {
             let rawTrackID = call.optionalString("trackID")?.trimmingCharacters(in: .whitespacesAndNewlines)
             let track: Track
             if let rawTrackID, !rawTrackID.isEmpty {
-                let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
+                let gid = try parsePlaybackTrackID(call, "trackID", serverScope: enabledServerScope)
                 guard let found = try await catalog.getTrack(gid) else {
                     return .fail(call, descriptor, "找不到要鉴赏的歌曲；请先用 library_search 获取真实 trackID")
                 }
@@ -903,17 +906,17 @@ public struct AgentToolkit {
                 evidence: evidence
             )
         case "library_get_album":
-            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
+            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverScope: enabledServerScope)
             guard let album = try await catalog.getAlbum(gid) else { return .fail(call, descriptor, "专辑不存在") }
             let tracks = try await catalog.tracksForAlbum(gid)
             return .ok(call, descriptor, album.title, .text("\(album.title) · \(album.artistName) · \(tracks.count) 首"))
         case "library_get_artist":
-            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverID: serverID)
+            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverScope: enabledServerScope)
             guard let artist = try await catalog.getArtist(gid) else { return .fail(call, descriptor, "艺术家不存在") }
             let tracks = try await catalog.tracksForArtist(gid)
             return .ok(call, descriptor, artist.name, .text("\(artist.name) · \(tracks.count) 首歌曲"))
         case "library_get_playlist":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             guard let (playlist, tracks) = try await catalog.getPlaylist(gid) else { return .fail(call, descriptor, "歌单不存在") }
             let offset = max((try? intParam(call, "offset")) ?? 0, 0)
             let limit = min(max((try? intParam(call, "limit")) ?? 50, 1), 200)
@@ -953,7 +956,7 @@ public struct AgentToolkit {
             let list = try await catalog.getRecentHistory(serverID: serverID, limit: min(max(limit, 1), 100))
             return .ok(call, descriptor, "最近播放 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "library_get_starred":
-            let list = try await catalog.unifiedFavorites(activeServerID: serverID)
+            let list = try await catalog.unifiedFavorites(enabledServerIDs: enabledServerIDs)
             return .ok(call, descriptor, "收藏 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "library_get_random_songs":
             let limit = (try? intParam(call, "limit")) ?? 10
@@ -964,14 +967,14 @@ public struct AgentToolkit {
             let sample = Array(all.shuffled().prefix(min(max(limit, 1), 50)))
             return .ok(call, descriptor, "随机 \(sample.count) 首", .trackCards(sample.map(TrackCard.from)))
         case "library_get_similar_songs":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             let list = try await catalog.getSimilarTracks(gid)
             return .ok(call, descriptor, "相似 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "library_get_genres":
             // 流派来自服务器返回的曲目标签（Navidrome 的 getGenres/曲目 genre 字段），
             // 本地按曲目聚合统计；显示名用中文翻译（GenreLocalization）。
             let limit = min(max((try? intParam(call, "limit")) ?? 30, 1), 100)
-            let tracks = try await catalog.unifiedTracks(activeServerID: serverID)
+            let tracks = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
             var counts: [String: Int] = [:]
             for track in tracks {
                 for genre in track.genres {
@@ -991,7 +994,7 @@ public struct AgentToolkit {
         case "library_get_tracks_by_genre":
             let genre = try require(call, "genre").trimmingCharacters(in: .whitespacesAndNewlines)
             let limit = min(max((try? intParam(call, "limit")) ?? 20, 1), 50)
-            let tracks = try await catalog.unifiedTracks(activeServerID: serverID)
+            let tracks = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
             let hits = tracks.filter { track in
                 track.genres.contains { $0.localizedCaseInsensitiveCompare(genre) == .orderedSame }
             }
@@ -1066,7 +1069,7 @@ public struct AgentToolkit {
             return .ok(call, descriptor, text, .text(text))
         case "library_find_metadata_issues":
             let limit = min(max((try? intParam(call, "limit")) ?? 10, 1), 50)
-            let tracks = try await catalog.unifiedTracks(activeServerID: serverID)
+            let tracks = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
             var issues: [String] = []
             for track in tracks {
                 if track.artistName.trimmingCharacters(in: .whitespaces).isEmpty { issues.append("缺少艺术家：《\(track.title)》") }
@@ -1093,7 +1096,7 @@ public struct AgentToolkit {
             return .ok(call, descriptor, text, .text(text))
         case "library_find_unplayable":
             let limit = min(max((try? intParam(call, "limit")) ?? 10, 1), 50)
-            let tracks = try await catalog.unifiedTracks(activeServerID: serverID)
+            let tracks = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
             let downloaded = Set(try await catalog.getDownloadedTracks(serverID: serverID).map(\.globalID))
             // streamURL == nil 只表示“本地尚未缓存播放地址”，不代表不可播放：
             // App 播放时会向服务器刷新 / 在线流播。这里明确区分，不用“危险歌曲”误导用户。
@@ -1108,7 +1111,7 @@ public struct AgentToolkit {
         case "smart_queue_generate":
             // 只返回队列预览，不替换当前队列；由 queue_replace 直接应用（permissive runtime 无需二次确认）。
             let limit = min(max((try? intParam(call, "limit")) ?? 20, 1), 100)
-            let all = try await catalog.unifiedTracks(activeServerID: serverID)
+            let all = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
             let recent = allowsHistory
                 ? Set(try await catalog.getRecentHistory(serverID: serverID, limit: 50).map(\.globalID))
                 : []
@@ -1130,7 +1133,7 @@ public struct AgentToolkit {
             }
             return .ok(call, descriptor, "当前无播放", .text("当前没有正在播放的歌曲"))
         case "playback_play_song":
-            let gid = try parsePlaybackTrackID(call, "trackID", serverID: serverID)
+            let gid = try parsePlaybackTrackID(call, "trackID", serverScope: enabledServerScope)
             // 与 playTrack 一致：本地目录没有该 ID 时直接走服务器在线流播回退。
             guard (try? await catalog.getTrack(gid)) != nil else {
                 if await bridge.playServerTrack(globalID: gid) {
@@ -1144,10 +1147,10 @@ public struct AgentToolkit {
             }
             return mutationToolResult(call, descriptor, await bridge.playTrackWithReceipt(globalID: gid))
         case "playback_play_album":
-            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverID: serverID)
+            let gid = try await requireAlbumID(call, "albumID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.playAlbumWithReceipt(globalID: gid))
         case "playback_play_artist":
-            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverID: serverID)
+            let gid = try await requireArtistID(call, "artistID", catalog: catalog, serverScope: enabledServerScope)
             let summaries = try await catalog.tracksForArtist(gid)
             let gids = summaries.map(\.globalID)
             guard !gids.isEmpty else { return .fail(call, descriptor, "该艺术家没有可播放的歌曲") }
@@ -1156,7 +1159,7 @@ public struct AgentToolkit {
             let limit = min(max((try? intParam(call, "limit")) ?? 24, 1), 200)
             return mutationToolResult(call, descriptor, await bridge.playRandom(limit: limit))
         case "playback_play_playlist":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.playPlaylistWithReceipt(globalID: gid))
         case "playback_pause":
             return mutationToolResult(call, descriptor, await bridge.pause())
@@ -1201,10 +1204,10 @@ public struct AgentToolkit {
             let queue = await bridge.currentQueue()
             return .ok(call, descriptor, "队列 \(queue.count) 首", .text(queue.prefix(30).map(\.title).joined(separator: "、")))
         case "queue_append":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.addToQueue(globalID: gid))
         case "queue_append_many":
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             var completed = 0
             for gid in gids {
                 let result = await bridge.addToQueue(globalID: gid)
@@ -1225,13 +1228,13 @@ public struct AgentToolkit {
             }
             return mutationToolResult(call, descriptor, .confirmed("已确认追加 \(completed) 首到队列"))
         case "queue_play_next":
-            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverID: serverID)
+            let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.playNext(globalID: gid))
         case "queue_play_next_many":
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.playNext(globalIDs: gids))
         case "queue_replace":
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             return mutationToolResult(call, descriptor, await bridge.replaceQueue(globalIDs: gids))
         case "queue_clear":
             return mutationToolResult(call, descriptor, await bridge.clearQueue())
@@ -1251,13 +1254,13 @@ public struct AgentToolkit {
             let value = try boolParam(call, "value")
             switch type {
             case "song":
-                let gid = try await requireTrackID(call, "targetID", catalog: catalog, serverID: serverID)
+                let gid = try await requireTrackID(call, "targetID", catalog: catalog, serverScope: enabledServerScope)
                 return mutationToolResult(call, descriptor, value ? await bridge.likeTrack(globalID: gid) : await bridge.unlikeTrack(globalID: gid))
             case "album":
-                let gid = try await requireAlbumID(call, "targetID", catalog: catalog, serverID: serverID)
+                let gid = try await requireAlbumID(call, "targetID", catalog: catalog, serverScope: enabledServerScope)
                 return mutationToolResult(call, descriptor, value ? await bridge.favoriteAlbum(globalID: gid) : await bridge.unfavoriteAlbum(globalID: gid))
             case "artist":
-                let gid = try await requireArtistID(call, "targetID", catalog: catalog, serverID: serverID)
+                let gid = try await requireArtistID(call, "targetID", catalog: catalog, serverScope: enabledServerScope)
                 return mutationToolResult(call, descriptor, value ? await bridge.favoriteArtist(globalID: gid) : await bridge.unfavoriteArtist(globalID: gid))
             default: throw AgentToolError.invalidParameter("targetType", type)
             }
@@ -1271,9 +1274,9 @@ public struct AgentToolkit {
                 catalog: catalog
             )
         case "playlist_add_songs":
-            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverID: serverID)
+            let gid = try await requirePlaylistID(call, "playlistID", catalog: catalog, serverScope: enabledServerScope)
             try await requireReadOnlyPlaylist(gid, catalog: catalog)
-            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverID: serverID)
+            let gids = try await requireTrackIDs(call, "trackIDs", catalog: catalog, serverScope: enabledServerScope)
             return await addTracksToPlaylistToolResult(
                 call,
                 descriptor: descriptor,
@@ -1349,12 +1352,8 @@ public struct AgentToolkit {
 
     // MARK: - Param helpers
 
-    /// GlobalID 必须属于当前活跃服务器或真实本地音乐 namespace。
-    /// 其它已保存服务器仍 fail closed，避免切换服务器后的旧会话 ID 串库。
-    private static func serverIDMatches(_ gid: GlobalID, _ serverID: ServerID?) -> Bool {
-        if gid.serverID == LocalCatalogOverlay.localServerID { return true }
-        guard let serverID else { return true }
-        return gid.serverID == serverID
+    private static func serverIDMatches(_ gid: GlobalID, _ serverScope: Set<ServerID>?) -> Bool {
+        gid.serverID == LocalCatalogOverlay.localServerID || (serverScope?.contains(gid.serverID) ?? true)
     }
 
     private static func require(_ call: ToolCall, _ key: String) throws -> String {
@@ -1461,18 +1460,18 @@ public struct AgentToolkit {
 
     /// 播放专用的宽松解析：只校验 GlobalID 格式与当前服务器归属，不要求本地目录已存在。
     /// 本地目录没有时由桥接层走「服务器在线流播」回退（播放是流媒体，不要求先同步/下载）。
-    private static func parsePlaybackTrackID(_ call: ToolCall, _ key: String, serverID: ServerID?) throws -> GlobalID {
+    private static func parsePlaybackTrackID(_ call: ToolCall, _ key: String, serverScope: Set<ServerID>?) throws -> GlobalID {
         let raw = try require(call, key)
-        guard let gid = GlobalID(raw), serverIDMatches(gid, serverID) else {
+        guard let gid = GlobalID(raw), serverIDMatches(gid, serverScope) else {
             throw AgentToolError.invalidTrackID(raw)
         }
         return gid
     }
 
-    private static func requireTrackID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverID: ServerID?) async throws -> GlobalID {
+    private static func requireTrackID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverScope: Set<ServerID>?) async throws -> GlobalID {
         let raw = try require(call, key)
         guard let gid = GlobalID(raw),
-              serverIDMatches(gid, serverID),
+              serverIDMatches(gid, serverScope),
               let _ = try await catalog.getTrack(gid)
         else {
             throw AgentToolError.invalidTrackID(raw)
@@ -1480,10 +1479,10 @@ public struct AgentToolkit {
         return gid
     }
 
-    private static func requireAlbumID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverID: ServerID?) async throws -> GlobalID {
+    private static func requireAlbumID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverScope: Set<ServerID>?) async throws -> GlobalID {
         let raw = try require(call, key)
         guard let gid = GlobalID(raw),
-              serverIDMatches(gid, serverID),
+              serverIDMatches(gid, serverScope),
               let _ = try await catalog.getAlbum(gid)
         else {
             throw AgentToolError.invalidEntityID(key, raw)
@@ -1491,10 +1490,10 @@ public struct AgentToolkit {
         return gid
     }
 
-    private static func requireArtistID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverID: ServerID?) async throws -> GlobalID {
+    private static func requireArtistID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverScope: Set<ServerID>?) async throws -> GlobalID {
         let raw = try require(call, key)
         guard let gid = GlobalID(raw),
-              serverIDMatches(gid, serverID),
+              serverIDMatches(gid, serverScope),
               let _ = try await catalog.getArtist(gid)
         else {
             throw AgentToolError.invalidEntityID(key, raw)
@@ -1502,23 +1501,23 @@ public struct AgentToolkit {
         return gid
     }
 
-    private static func requirePlaylistID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverID: ServerID?) async throws -> GlobalID {
+    private static func requirePlaylistID(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverScope: Set<ServerID>?) async throws -> GlobalID {
         let raw = try require(call, key)
         guard let gid = GlobalID(raw),
-              serverIDMatches(gid, serverID),
+              serverIDMatches(gid, serverScope),
               try await catalog.listPlaylists().contains(where: { $0.globalID == gid }) else {
             throw AgentToolError.invalidEntityID(key, raw)
         }
         return gid
     }
 
-    private static func requireTrackIDs(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverID: ServerID?) async throws -> [GlobalID] {
+    private static func requireTrackIDs(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverScope: Set<ServerID>?) async throws -> [GlobalID] {
         let values = try listParam(call, key)
         guard !values.isEmpty else { throw AgentToolError.missingParameter(key) }
         var result: [GlobalID] = []
         for trimmed in values {
             guard let gid = GlobalID(trimmed),
-                  serverIDMatches(gid, serverID),
+                  serverIDMatches(gid, serverScope),
                   try await catalog.getTrack(gid) != nil
             else {
                 throw AgentToolError.invalidTrackID(trimmed)
@@ -1528,12 +1527,12 @@ public struct AgentToolkit {
         return result
     }
 
-    private static func requirePlaylistIDs(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverID: ServerID?) async throws -> [GlobalID] {
+    private static func requirePlaylistIDs(_ call: ToolCall, _ key: String, catalog: LocalCatalogStore, serverScope: Set<ServerID>?) async throws -> [GlobalID] {
         let values = try listParam(call, key)
         guard !values.isEmpty else { throw AgentToolError.missingParameter(key) }
         let playlists = try await catalog.listPlaylists()
         return try values.map { trimmed -> GlobalID in
-            guard let gid = GlobalID(trimmed), playlists.contains(where: { $0.globalID == gid }) else {
+            guard let gid = GlobalID(trimmed), serverIDMatches(gid, serverScope), playlists.contains(where: { $0.globalID == gid }) else {
                 throw AgentToolError.invalidEntityID(key, trimmed)
             }
             return gid

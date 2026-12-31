@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import Application
-import AppShell
+@testable import AppShell
 import Domain
 import Foundation
+import LocalCatalog
 import TestSupport
 import Testing
 
@@ -46,7 +47,9 @@ func successfulConnectionSwitchesCatalog() async throws {
         serverType: "test-server",
         serverVersion: "1.0"
     )
-    let model = AuralisAppModel(connector: SuccessfulConnector(result: result))
+    let defaults = UserDefaults(suiteName: "auralis-single-server-\(UUID().uuidString)")!
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("auralis-single-\(UUID().uuidString).sqlite")
+    let model = AuralisAppModel(connector: SuccessfulConnector(result: result), defaults: defaults, storeURL: url)
     await model.connect(to: .init(
         displayName: "Test Library",
         baseURL: account.baseURL!,
@@ -62,4 +65,184 @@ func successfulConnectionSwitchesCatalog() async throws {
     }
     #expect(serverType == "test-server")
     #expect(trackCount == 3)
+}
+
+private actor MultiServerConnector: ServerConnecting {
+    let results: [ServerConnectionResult]
+    private(set) var renamed: [GlobalID] = []
+    private(set) var ratings: [GlobalID: Int] = [:]
+    private(set) var resolvedStreams: [GlobalID] = []
+    private var offline: Set<ServerID> = []
+
+    init(_ results: [ServerConnectionResult]) { self.results = results }
+
+    func connect(_ input: ServerConnectionInput) async throws -> ServerConnectionResult {
+        guard let match = results.first(where: { $0.account.displayName == input.displayName }) else {
+            throw ServerConnectionError.serverUnavailable
+        }
+        return match
+    }
+
+    func restoreLastConnection() async throws -> ServerConnectionResult? { results.first }
+
+    func restoreConnection(serverID: ServerID) async throws -> ServerConnectionResult? {
+        results.first { $0.account.id == serverID }
+    }
+
+    func setOffline(_ serverID: ServerID) { offline.insert(serverID) }
+
+    func serverSearch(query: String, limit: Int, serverID: ServerID) async throws -> [Track] {
+        if offline.contains(serverID) { throw ServerConnectionError.serverUnavailable }
+        return results.first { $0.account.id == serverID }?.tracks ?? []
+    }
+
+    func refreshStreamURL(serverID: ServerID, trackID: TrackID) async -> URL? {
+        resolvedStreams.append(GlobalID(serverID: serverID, remoteID: trackID.rawValue))
+        return URL(string: "https://music.example.test/\(serverID.rawValue)/stream")
+    }
+
+    func renamePlaylist(serverID: ServerID, playlistID: PlaylistID, name: String) async -> Bool {
+        renamed.append(GlobalID(serverID: serverID, remoteID: playlistID.rawValue))
+        return true
+    }
+
+    func setRating(serverID: ServerID, trackID: TrackID, rating: Int) async -> Bool {
+        ratings[GlobalID(serverID: serverID, remoteID: trackID.rawValue)] = rating
+        return true
+    }
+}
+
+private func sampleServer(id: ServerID, title: String) -> ServerConnectionResult {
+    let account = ServerAccount(id: id, displayName: title)
+    let track = Track(
+        id: "shared", serverID: id, albumID: "shared", artistID: "shared",
+        title: "Song \(title)", artistName: "Artist \(title)", albumTitle: "Album \(title)", duration: 150
+    )
+    return ServerConnectionResult(
+        account: account,
+        capabilities: .init(),
+        artists: [Artist(id: "shared", serverID: id, name: track.artistName, albumCount: 1)],
+        albums: [Album(id: "shared", serverID: id, artistID: track.artistID, title: track.albumTitle, artistName: track.artistName)],
+        tracks: [track],
+        genres: [Genre(name: "Rock", songCount: 1)],
+        playlists: [Playlist(id: "shared", serverID: id, name: title, trackIDs: [track.id])]
+    )
+}
+
+@MainActor
+private func multiServerModel(
+    _ connector: MultiServerConnector,
+    defaults: UserDefaults,
+    engine: any PlaybackControlling = MultiServerPlaybackEngine()
+) -> AuralisAppModel {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("auralis-multi-\(UUID().uuidString).sqlite")
+    return AuralisAppModel(engine: engine, connector: connector, defaults: defaults, storeURL: url)
+}
+
+private actor MultiServerPlaybackEngine: PlaybackControlling {
+    private(set) var played: Track?
+    func state() -> PlaybackState { played == nil ? .idle : .playing }
+    func play(track: Track) { played = track }
+    func pause() {}
+    func resume() {}
+    func stop() { played = nil }
+}
+
+@Test("Enabled sources survive restart and old installations activate only their last server")
+@MainActor
+func multiServerSelectionPersists() async {
+    let a = sampleServer(id: "a", title: "Alpha")
+    let b = sampleServer(id: "b", title: "Beta")
+    let connector = MultiServerConnector([a, b])
+    let defaults = UserDefaults(suiteName: "auralis-multi-server-\(UUID().uuidString)")!
+    defaults.set("b", forKey: "auralis.lastActiveServer")
+    let model = multiServerModel(connector, defaults: defaults)
+    await model.restorePersistedLibrary()
+    #expect(model.catalog.enabledServerIDs == ["b"])
+
+    #expect(await model.setServerEnabled(true, serverID: "a"))
+    #expect(model.catalog.activeServerID == "b")
+    #expect(model.catalog.enabledServerIDs == ["a", "b"])
+    #expect(Set(model.catalog.tracks.map(\.globalID)) == Set([a.tracks[0].globalID, b.tracks[0].globalID]))
+    #expect(model.catalog.genres.first { $0.name.lowercased() == "rock" }?.songCount == 2)
+
+    let restored = multiServerModel(connector, defaults: defaults)
+    await restored.restorePersistedLibrary()
+    #expect(restored.catalog.enabledServerIDs == ["a", "b"])
+    #expect(restored.catalog.activeServerID == "b")
+    #expect(await restored.setServerEnabled(false, serverID: "b"))
+    #expect(restored.catalog.activeServerID == "a")
+    #expect(restored.catalog.tracks.map(\.serverID) == ["a"])
+    #expect(await restored.setServerEnabled(false, serverID: "a"))
+
+    let localOnly = multiServerModel(connector, defaults: defaults)
+    await localOnly.restorePersistedLibrary()
+    #expect(localOnly.catalog.enabledServerIDs.isEmpty)
+    #expect(!localOnly.shouldPresentServerSetup)
+    #expect(await localOnly.setServerEnabled(true, serverID: "b"))
+    #expect(localOnly.catalog.tracks.map(\.serverID) == ["b"])
+}
+
+@Test("Matching remote IDs on enabled servers route writes, search and refresh to their source")
+@MainActor
+func multiServerRoutingUsesGlobalIdentity() async throws {
+    let a = sampleServer(id: "a", title: "Alpha")
+    let b = sampleServer(id: "b", title: "Beta")
+    let c = sampleServer(id: "c", title: "Disabled")
+    let connector = MultiServerConnector([a, b, c])
+    let defaults = UserDefaults(suiteName: "auralis-multi-server-\(UUID().uuidString)")!
+    let engine = MultiServerPlaybackEngine()
+    let model = multiServerModel(connector, defaults: defaults, engine: engine)
+    await model.restorePersistedLibrary()
+    #expect(await model.setServerEnabled(true, serverID: "b"))
+    model.queue = a.tracks + b.tracks
+    model.currentTrack = a.tracks[0]
+
+    let betaPlaylist = b.playlists[0].globalID
+    #expect(await model.renamePlaylist(globalID: betaPlaylist, to: "Renamed"))
+    #expect(await connector.renamed == [betaPlaylist])
+    #expect(model.catalog.playlists.first { $0.globalID == a.playlists[0].globalID }?.name == "Alpha")
+    #expect(model.catalog.playlists.first { $0.globalID == betaPlaylist }?.name == "Renamed")
+
+    let betaTrack = b.tracks[0].globalID
+    #expect(await model.setRating(globalID: betaTrack, rating: 4))
+    #expect(await connector.ratings == [betaTrack: 4])
+    #expect(model.currentTrack.globalID == a.tracks[0].globalID)
+    #expect(model.currentTrack.rating == nil)
+    #expect(!(await model.setRating(globalID: c.tracks[0].globalID, rating: 5)))
+
+    let search = await model.searchOnServerAwaiting(query: "Song", limit: 10)
+    #expect(Set(search.map(\.serverID)) == ["a", "b"])
+    await connector.setOffline("a")
+    let available = await model.searchOnServerAwaiting(query: "Song", limit: 10)
+    #expect(available.map(\.serverID) == ["b"])
+
+    let store = model.catalogCoordinator.store
+    for result in [a, b, c] {
+        let session = try await store.beginSync(serverID: result.account.id, mode: .full)
+        try await store.stageTracks(result.tracks, session: session)
+        try await store.completeSync(session, completedAt: .now)
+    }
+    let matches = try await store.unifiedSearchAll(query: "Song", enabledServerIDs: model.catalog.enabledServerIDs)
+    #expect(Set(matches.tracks.map { $0.globalID.serverID }) == ["a", "b"])
+    await model.refreshCatalogFromStore(serverID: "b")
+    #expect(Set(model.catalog.tracks.map(\.serverID)) == ["a", "b"])
+    model.selectAndPlay(b.tracks[0])
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while await engine.played == nil && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await engine.played?.globalID == betaTrack)
+    #expect(await connector.resolvedStreams.contains(betaTrack))
+    model.selectAndPlay(a.tracks[0])
+    let resumedDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while await engine.played?.globalID != a.tracks[0].globalID && ContinuousClock.now < resumedDeadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await model.setServerEnabled(false, serverID: "b"))
+    #expect(await engine.played?.globalID == a.tracks[0].globalID)
+    #expect(model.queue.map(\.serverID) == ["a"])
+    #expect(model.currentTrack.globalID == a.tracks[0].globalID)
+    await model.refreshCatalogFromStore(serverID: "b")
+    #expect(model.catalog.tracks.map(\.serverID) == ["a"])
 }

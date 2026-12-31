@@ -98,6 +98,7 @@ struct MacPlaylistArtwork: View {
                 artworkKey: key,
                 colors: theme.colorTokens,
                 size: cellSize,
+                serverID: playlist.serverID,
                 cornerRadius: cornerRadius
             )
         )
@@ -131,6 +132,7 @@ struct MacAlbumTile: View {
                         artworkKey: album.artworkKey,
                         colors: theme.colorTokens,
                         size: size,
+                        serverID: album.serverID,
                         cornerRadius: MacUIVisualTokens.Artwork.cornerRadius
                     )
                     .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
@@ -318,12 +320,12 @@ struct MacArtistTile: View {
     @ViewBuilder
     private var artistArtwork: some View {
         if let key = artist.artworkKey {
-            ArtworkView(title: artist.name, artworkKey: key, colors: theme.colorTokens, size: size, cornerRadius: size / 2)
+            ArtworkView(title: artist.name, artworkKey: key, colors: theme.colorTokens, size: size, serverID: artist.serverID, cornerRadius: size / 2)
         } else if representativeAlbums.count >= 4 {
             let reps = Array(representativeAlbums.prefix(4))
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)], spacing: 2) {
                 ForEach(reps) { album in
-                    ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: size / 2, cornerRadius: 0)
+                    ArtworkView(title: album.title, artworkKey: album.artworkKey, colors: theme.colorTokens, size: size / 2, serverID: album.serverID, cornerRadius: 0)
                 }
             }
             .clipShape(Circle())
@@ -497,6 +499,7 @@ struct MacTrackTile: View {
                         artworkKey: track.artworkKey,
                         colors: theme.colorTokens,
                         size: size,
+                        serverID: track.serverID,
                         cornerRadius: MacUIVisualTokens.Artwork.cornerRadius
                     )
                     .contentShape(RoundedRectangle(cornerRadius: MacUIVisualTokens.Artwork.cornerRadius, style: .continuous))

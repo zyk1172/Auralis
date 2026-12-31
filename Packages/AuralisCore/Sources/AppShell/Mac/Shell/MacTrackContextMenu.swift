@@ -18,7 +18,7 @@ func macTrackMenuContent(
     let isDownloaded = model.isDownloaded(track)
     let album = model.catalog.albums.first(where: { $0.id == track.albumID && $0.serverID == track.serverID })
     let artist = model.catalog.artists.first(where: { $0.id == track.artistID && $0.serverID == track.serverID })
-    let playlists = model.catalog.playlists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    let playlists = model.catalog.playlists.filter { $0.serverID == track.serverID && !$0.isReadOnly }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
     return Group {
         Button(String(localized: "播放", bundle: .module)) { model.selectAndPlay(track) }
@@ -31,7 +31,7 @@ func macTrackMenuContent(
             if playlists.isEmpty {
                 Text(String(localized: "暂无歌单", bundle: .module))
             }
-            ForEach(playlists) { playlist in
+            ForEach(playlists, id: \.globalID) { playlist in
                 Button(playlist.name) {
                     Task { _ = await model.addToPlaylist(playlist, track: track) }
                 }

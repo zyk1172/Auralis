@@ -47,7 +47,7 @@ struct CatalogSyncSection: View {
                     Button(String(localized: "取消同步", bundle: .module)) { coordinator.cancelSync() }
                         .buttonStyle(HapticBorderedButtonStyle())
                 } else {
-                    Button(String(localized: "立即刷新", bundle: .module)) { withServerID { coordinator.manualRefresh(serverID: $0) } }
+                    Button(String(localized: "立即刷新", bundle: .module)) { model.requestManualLibrarySync() }
                         .buttonStyle(HapticBorderedButtonStyle())
                     Button(String(localized: "完全重建", bundle: .module)) { isRebuilding = true }
                         .buttonStyle(HapticDestructiveButtonStyle())

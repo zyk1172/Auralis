@@ -5,9 +5,15 @@ import Foundation
 /// `LocalCatalogOverlay` 在读取边界叠加。`auralis-local` 不是 ServerAccount，
 /// 因此服务器连接、凭据和 OpenSubsonic 写操作仍只针对真实服务器。
 public struct LibraryCatalog: Sendable {
-    public let account: ServerAccount
-    public let artists: [Artist]
-    public let albums: [Album]
+    public private(set) var account: ServerAccount
+    public private(set) var enabledAccounts: [ServerAccount]
+    public var enabledServerIDs: Set<ServerID> { Set(enabledAccounts.map(\.id)) }
+
+    public func isServerEnabled(_ serverID: ServerID) -> Bool {
+        enabledAccounts.contains { $0.id == serverID }
+    }
+    public private(set) var artists: [Artist]
+    public private(set) var albums: [Album]
     public var tracks: [Track]
     /// 流派可在后台增量刷新时就地合并（服务器 getGenres 与曲目标签两套来源），
     /// 因此声明为 var，避免为了改一个字段而重建整个 catalog。
@@ -32,6 +38,7 @@ public struct LibraryCatalog: Sendable {
     ) {
         let local = LocalCatalogOverlay.snapshot()
         self.account = account
+        self.enabledAccounts = account.id == Self.placeholderServerID ? [] : [account]
         self.artists = LocalCatalogOverlay.mergedArtists(remote: artists, local: local)
         self.albums = LocalCatalogOverlay.mergedAlbums(remote: albums, local: local)
         self.tracks = LocalCatalogOverlay.mergedTracks(remote: tracks, local: local)
@@ -67,4 +74,78 @@ extension LibraryCatalog {
 
     /// 当前活跃服务器账户；未连接时为 nil。
     public var activeAccount: ServerAccount? { isConnected ? account : nil }
+}
+
+extension LibraryCatalog {
+    public mutating func updateAccount(_ updated: ServerAccount) {
+        guard let index = enabledAccounts.firstIndex(where: { $0.id == updated.id }) else { return }
+        enabledAccounts[index] = updated
+        if account.id == updated.id { account = updated }
+    }
+
+    public mutating func selectPrimaryServer(_ id: ServerID) {
+        guard let selected = enabledAccounts.first(where: { $0.id == id }) else { return }
+        account = selected
+    }
+
+    /// Replaces one server's contribution, preserving the other enabled sources.
+    public func replacingServer(
+        _ updated: ServerAccount,
+        artists newArtists: [Artist],
+        albums newAlbums: [Album],
+        tracks newTracks: [Track],
+        playlists newPlaylists: [Playlist]
+    ) -> Self {
+        let id = updated.id
+        var result = Self(
+            account: activeAccount ?? updated,
+            artists: artists.filter { $0.serverID != id } + newArtists.filter { $0.serverID == id },
+            albums: albums.filter { $0.serverID != id } + newAlbums.filter { $0.serverID == id },
+            tracks: tracks.filter { $0.serverID != id } + newTracks.filter { $0.serverID == id },
+            genres: genres,
+            playlists: playlists.filter { $0.serverID != id } + newPlaylists.filter { $0.serverID == id },
+            history: history,
+            downloads: downloads,
+            lyrics: lyrics,
+            recommendations: recommendations
+        )
+        result.enabledAccounts = enabledAccounts
+        if isServerEnabled(id) {
+            result.updateAccount(updated)
+        } else {
+            result.enabledAccounts.append(updated)
+        }
+        return result
+    }
+
+    public mutating func refreshLocalOverlay(previous: LocalCatalogOverlaySnapshot) {
+        let current = LocalCatalogOverlay.snapshot()
+        artists = LocalCatalogOverlay.mergedArtists(remote: artists, local: current)
+        albums = LocalCatalogOverlay.mergedAlbums(remote: albums, local: current)
+        tracks = LocalCatalogOverlay.mergedTracks(remote: tracks, local: current)
+        genres = LocalCatalogOverlay.mergedGenres(
+            remote: LocalCatalogOverlay.removingLocalGenreContribution(from: genres, previousLocal: previous),
+            local: current
+        )
+        for id in previous.lyrics.keys { lyrics.removeValue(forKey: id) }
+        lyrics = LocalCatalogOverlay.mergedLyrics(remote: lyrics, local: current)
+    }
+
+    public func removingServer(_ id: ServerID) -> Self {
+        let remaining = enabledAccounts.filter { $0.id != id }
+        var result = Self(
+            account: account.id == id ? (remaining.first ?? Self.empty.account) : account,
+            artists: artists.filter { $0.serverID != id },
+            albums: albums.filter { $0.serverID != id },
+            tracks: tracks.filter { $0.serverID != id },
+            genres: [],
+            playlists: playlists.filter { $0.serverID != id },
+            history: history,
+            downloads: downloads,
+            lyrics: account.id == id ? [:] : lyrics,
+            recommendations: recommendations
+        )
+        result.enabledAccounts = remaining
+        return result
+    }
 }

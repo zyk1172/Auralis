@@ -14,8 +14,8 @@ struct HomeSnapshot: Sendable {
     var favoriteRandom: [Track]
     var topArtists: [Artist]
     var topAlbums: [Album]
-    var artistPlayCounts: [ArtistID: Int]
-    var albumPlayCounts: [AlbumID: Int]
+    var artistPlayCounts: [GlobalID: Int]
+    var albumPlayCounts: [GlobalID: Int]
 }
 
 /// Pure, testable home-data projection. It builds lookup tables once and reuses
@@ -30,8 +30,26 @@ enum HomeSnapshotBuilder {
         dislikedTrackIDs: Set<GlobalID> = [],
         now: Date = .now
     ) -> HomeSnapshot {
+        build(
+            catalog: catalog,
+            playCounts: Dictionary(uniqueKeysWithValues: playCounts.map {
+                (GlobalID(serverID: catalog.account.id, remoteID: $0.key.rawValue).description, $0.value)
+            }),
+            recentIDs: recentIDs.map { GlobalID(serverID: catalog.account.id, remoteID: $0.rawValue).description },
+            addedDates: addedDates, dislikedTrackIDs: dislikedTrackIDs, now: now
+        )
+    }
+
+    static func build(
+        catalog: LibraryCatalog,
+        playCounts: [String: Int],
+        recentIDs: [String],
+        addedDates: [GlobalID: Date],
+        dislikedTrackIDs: Set<GlobalID> = [],
+        now: Date = .now
+    ) -> HomeSnapshot {
         let tracks = catalog.tracks
-        let trackByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        let trackByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.globalID.description, $0) })
         let recentSet = Set(recentIDs)
         let addedDate: (Track) -> Date = { track in
             addedDates[GlobalID(serverID: track.serverID, remoteID: track.id.rawValue)] ?? .distantPast
@@ -44,35 +62,35 @@ enum HomeSnapshotBuilder {
         // 只有“自动发现”货架（很久没听 / 从未播放 / 收藏里随便听）硬排除 disliked。
         let favorites = tracks.filter(\.isFavorite)
         let mostPlayed = tracks
-            .filter { (playCounts[$0.id] ?? 0) > 0 }
-            .sorted { (playCounts[$0.id] ?? 0, $0.title) > (playCounts[$1.id] ?? 0, $1.title) }
+            .filter { (playCounts[$0.globalID.description] ?? 0) > 0 }
+            .sorted { (playCounts[$0.globalID.description] ?? 0, $0.title) > (playCounts[$1.globalID.description] ?? 0, $1.title) }
         let recentlyPlayed = Array(recentIDs.compactMap { trackByID[$0] }.prefix(50))
         let recentlyAdded = tracks.sorted { addedDate($0) > addedDate($1) }
-        let longUnplayed = Array(mostPlayed.filter { !recentSet.contains($0.id) && !isDisliked($0) }.prefix(24))
+        let longUnplayed = Array(mostPlayed.filter { !recentSet.contains($0.globalID.description) && !isDisliked($0) }.prefix(24))
         let neverPlayed = Array(recentlyAdded
-            .filter { (playCounts[$0.id] ?? 0) == 0 && !recentSet.contains($0.id) && !isDisliked($0) }
+            .filter { (playCounts[$0.globalID.description] ?? 0) == 0 && !recentSet.contains($0.globalID.description) && !isDisliked($0) }
             .prefix(24))
         let cutoff = now.addingTimeInterval(-30 * 86_400)
         let recentlyAdded30Days = Array(recentlyAdded.filter { addedDate($0) >= cutoff }.prefix(24))
 
-        var artistTotals: [ArtistID: Int] = [:]
-        var albumTotals: [AlbumID: Int] = [:]
+        var artistTotals: [GlobalID: Int] = [:]
+        var albumTotals: [GlobalID: Int] = [:]
         artistTotals.reserveCapacity(catalog.artists.count)
         albumTotals.reserveCapacity(catalog.albums.count)
         for track in tracks {
-            let count = playCounts[track.id] ?? 0
+            let count = playCounts[track.globalID.description] ?? 0
             guard count > 0 else { continue }
-            artistTotals[track.artistID, default: 0] += count
-            albumTotals[track.albumID, default: 0] += count
+            artistTotals[GlobalID(serverID: track.serverID, remoteID: track.artistID.rawValue), default: 0] += count
+            albumTotals[GlobalID(serverID: track.serverID, remoteID: track.albumID.rawValue), default: 0] += count
         }
 
         let topArtists = Array(catalog.artists
-            .filter { (artistTotals[$0.id] ?? 0) > 0 }
-            .sorted { (artistTotals[$0.id] ?? 0, $0.name) > (artistTotals[$1.id] ?? 0, $1.name) }
+            .filter { (artistTotals[$0.globalID] ?? 0) > 0 }
+            .sorted { (artistTotals[$0.globalID] ?? 0, $0.name) > (artistTotals[$1.globalID] ?? 0, $1.name) }
             .prefix(24))
         let topAlbums = Array(catalog.albums
-            .filter { (albumTotals[$0.id] ?? 0) > 0 }
-            .sorted { (albumTotals[$0.id] ?? 0, $0.title) > (albumTotals[$1.id] ?? 0, $1.title) }
+            .filter { (albumTotals[$0.globalID] ?? 0) > 0 }
+            .sorted { (albumTotals[$0.globalID] ?? 0, $0.title) > (albumTotals[$1.globalID] ?? 0, $1.title) }
             .prefix(24))
 
         return HomeSnapshot(

@@ -124,9 +124,10 @@ struct AsyncOwnershipRegressionTests {
             storeURL: FileManager.default.temporaryDirectory.appendingPathComponent("audit-\(UUID().uuidString).sqlite")
         )
     }
-    private func switchServer(_ model: AuralisAppModel) async {
+    private func replaceEnabledServer(_ model: AuralisAppModel) async {
         await model.connect(to: .init(displayName: "B", baseURL: URL(string: "https://music.example.test")!,
                                      username: "listener", password: "test-only-value"))
+        await model.setServerEnabled(false, serverID: "a")
     }
     private func settle() async { for _ in 0..<200 { await Task.yield() } }
 
@@ -137,7 +138,7 @@ struct AsyncOwnershipRegressionTests {
         let model = model(connector, playlists: [playlist])
         let pending = Task { await model.reorderPlaylist(id: playlist.id, from: 0, to: 1) }
         await connector.entered.wait()
-        await switchServer(model)
+        await replaceEnabledServer(model)
         await connector.release.open()
         #expect(await pending.value)
         #expect(model.catalog.activeServerID == "b")
@@ -167,7 +168,7 @@ struct AsyncOwnershipRegressionTests {
         let model = model(connector, playlists: [a])
         let pending = Task { await model.deletePlaylist(globalID: GlobalID(serverID: "a", remoteID: "same")) }
         await connector.entered.wait()
-        await switchServer(model)
+        await replaceEnabledServer(model)
         await connector.release.open()
         #expect(await pending.value)
         #expect(model.catalog.playlists.first?.serverID == "b")
@@ -182,7 +183,7 @@ struct AsyncOwnershipRegressionTests {
         let model = model(connector, playlists: [a])
         let pending = Task { await model.fetchAndCachePlaylist(a) }
         await connector.entered.wait()
-        await switchServer(model)
+        await replaceEnabledServer(model)
         await connector.release.open()
         await pending.value
         #expect(model.catalog.playlists.first?.trackIDs == ["1"])

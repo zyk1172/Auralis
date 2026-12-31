@@ -40,13 +40,14 @@ struct MacPlaylistView: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(playlist.name)
+        .task(id: playlist.globalID) { model.loadPlaylistTracks(globalID: playlist.globalID) }
         .confirmationDialog(
             String(localized: "删除歌单「\(playlist.name)」？", bundle: .module),
             isPresented: $isConfirmingDelete,
             titleVisibility: .visible
         ) {
             Button(String(localized: "删除歌单", bundle: .module), role: .destructive) {
-                Task { _ = await model.deletePlaylist(id: playlist.id) }
+                Task { _ = await model.deletePlaylist(globalID: playlist.globalID) }
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) {}
         } message: {

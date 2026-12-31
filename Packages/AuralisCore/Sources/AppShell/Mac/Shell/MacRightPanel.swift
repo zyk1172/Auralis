@@ -182,7 +182,7 @@ struct MacRightPanel: View {
 
     private func queueRow(_ track: Track, isCurrent: Bool) -> some View {
         HStack(spacing: 10) {
-            ArtworkView(title: track.albumTitle, artworkKey: track.artworkKey, colors: theme.colorTokens, size: 32, cornerRadius: 4)
+            ArtworkView(title: track.albumTitle, artworkKey: track.artworkKey, colors: theme.colorTokens, size: 32, serverID: track.serverID, cornerRadius: 4)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)

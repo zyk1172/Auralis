@@ -11,7 +11,8 @@ struct MacServerPage: View {
     @ObservedObject var model: AuralisAppModel
     let theme: BuiltInTheme
     @State private var isAddingServer = false
-    @State private var isEditing = false
+    @State private var serverToEdit: ServerAccount?
+    @State private var changingServers: Set<ServerID> = []
     @State private var showErrorDetails = false
     @State private var savedServers: [ServerAccount] = []
     @State private var serverToRemove: ServerAccount?
@@ -21,7 +22,7 @@ struct MacServerPage: View {
             header
             Divider()
             HStack(alignment: .top, spacing: 0) {
-                if savedServers.count > 1 {
+                if !savedServers.isEmpty {
                     serverList
                         .frame(width: 240)
                     Divider()
@@ -32,8 +33,12 @@ struct MacServerPage: View {
         }
         .background(theme.colorTokens.background.color)
         .task { await reloadServers() }
-        .sheet(isPresented: $isAddingServer) {
+        .sheet(isPresented: $isAddingServer, onDismiss: { Task { await reloadServers() } }) {
             ServerConnectionSheet(model: model, theme: theme)
+                .frame(minWidth: 540, minHeight: 400)
+        }
+        .sheet(item: $serverToEdit) { server in
+            ServerEditSheet(model: model, theme: theme, server: server) { await reloadServers() }
                 .frame(minWidth: 540, minHeight: 400)
         }
         .alert(String(localized: "删除服务器？", bundle: .module), isPresented: Binding(
@@ -43,8 +48,8 @@ struct MacServerPage: View {
             Button(String(localized: "删除", bundle: .module), role: .destructive) {
                 if let server = serverToRemove {
                     Task {
-                        await model.catalogCoordinator.purgeLocalData(serverID: server.id)
                         await model.removeServerLocally(serverID: server.id)
+                        await reloadServers()
                     }
                 }
                 serverToRemove = nil
@@ -74,22 +79,43 @@ struct MacServerPage: View {
 
     private var serverList: some View {
         List(savedServers) { server in
-            Button {
-                Task { await model.switchServer(serverID: server.id) }
-            } label: {
-                HStack {
-                    Text(server.displayName)
-                        .fontWeight(model.catalog.activeServerID == server.id ? .semibold : .regular)
-                        .lineLimit(1)
-                    Spacer()
-                    if model.catalog.activeServerID == server.id {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(theme.colorTokens.accent.color)
+            HStack {
+                Toggle(isOn: Binding(
+                    get: { model.catalog.isServerEnabled(server.id) },
+                    set: { enabled in
+                        changingServers.insert(server.id)
+                        Task {
+                            await model.setServerEnabled(enabled, serverID: server.id)
+                            changingServers.remove(server.id)
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(server.displayName).lineLimit(1)
+                        if model.catalog.activeServerID == server.id {
+                            Text(String(localized: "默认服务器", bundle: .module))
+                                .font(.caption)
+                                .foregroundStyle(theme.colorTokens.secondaryText.color)
+                        }
                     }
                 }
-                .contentShape(Rectangle())
+                .toggleStyle(.switch)
+                .disabled(changingServers.contains(server.id) || model.serverConnectionState.isConnecting)
+                Menu {
+                    if model.catalog.isServerEnabled(server.id), model.catalog.activeServerID != server.id {
+                        Button(String(localized: "设为默认服务器", bundle: .module)) {
+                            Task { await model.switchServer(serverID: server.id) }
+                        }
+                    }
+                    Button(String(localized: "编辑服务器", bundle: .module)) { serverToEdit = server }
+                    Button(String(localized: "删除服务器", bundle: .module), role: .destructive) { serverToRemove = server }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel(String(localized: "服务器操作", bundle: .module))
             }
-            .buttonStyle(.plain)
         }
         .listStyle(.sidebar)
     }
@@ -179,7 +205,9 @@ struct MacServerPage: View {
                 Task { _ = await model.testActiveServerConnection() }
             }
             .disabled(!model.catalog.isConnected)
-            Button(String(localized: "编辑服务器", bundle: .module)) { isAddingServer = true }
+            if let account = model.catalog.activeAccount {
+                Button(String(localized: "编辑服务器", bundle: .module)) { serverToEdit = account }
+            }
             if case let .failed(message) = model.serverConnectionState {
                 Button(String(localized: "复制错误详情", bundle: .module)) {
                     let pasteboard = NSPasteboard.general
@@ -198,10 +226,8 @@ struct MacServerPage: View {
         VStack(alignment: .leading, spacing: AuralisSpacing.small) {
             Text(String(localized: "音乐库同步", bundle: .module)).font(.headline)
                 .foregroundStyle(theme.colorTokens.primaryText.color)
-            if let serverID = model.catalog.activeServerID {
-                Button(String(localized: "立即同步", bundle: .module)) { model.catalogCoordinator.manualRefresh(serverID: serverID) }
-                    .buttonStyle(.bordered)
-            }
+            Button(String(localized: "立即同步", bundle: .module)) { model.requestManualLibrarySync() }
+                .buttonStyle(.bordered)
         }
     }
 

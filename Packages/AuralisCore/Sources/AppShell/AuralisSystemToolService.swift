@@ -221,7 +221,8 @@ public final class AuralisSystemToolService: AgentSystemService {
     // MARK: - Media
 
     public func lyrics(for trackID: TrackID) async -> AgentLyricsResult {
-        if let document = model.catalog.lyrics[trackID] {
+        if let track = model.catalog.tracks.first(where: { $0.id == trackID && $0.serverID == model.catalog.activeServerID }),
+           let document = model.lyrics(for: track) {
             let lines = document.lines.map(\.text)
             return AgentLyricsResult(
                 hasLyrics: !lines.isEmpty,
@@ -284,7 +285,7 @@ public final class AuralisSystemToolService: AgentSystemService {
             GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue).description
         })
         let query = TagRecommendationQuery(preferTags: [definition.id.rawValue], excludedTrackIDs: recentIDs, limit: limit)
-        let servers = [model.catalog.activeAccount?.id, LocalCatalogOverlay.localServerID].compactMap { $0 }
+        let servers = model.catalog.enabledAccounts.map(\.id) + [LocalCatalogOverlay.localServerID]
         let picks = (try? await model.catalogCoordinator.store.recommendByTags(serverIDs: servers, query: query)) ?? []
         return AgentRecommendationResult(mood: mood, tracks: picks.map { TrackCard.from($0.track) })
     }
@@ -295,7 +296,7 @@ public final class AuralisSystemToolService: AgentSystemService {
         let genres = Set(constraints.genres.map { $0.localizedLowercase })
         let recentIDs = Set(model.recentlyPlayedTracks.prefix(20).map(\.id))
         // Hard Exclusion：约束推荐属于自动发现，不得包含“不喜欢”的歌曲。
-        let disliked = Set((try? await model.catalogCoordinator.store.dislikedTrackIDs(serverID: model.catalog.activeAccount?.id)) ?? [])
+        let disliked = model.dislikedTrackIDs
 
         var candidates = model.catalog.tracks.filter { track in
             if disliked.contains(GlobalID(serverID: track.serverID, remoteID: track.id.rawValue)) {

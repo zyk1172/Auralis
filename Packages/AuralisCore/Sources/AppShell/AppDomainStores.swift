@@ -21,8 +21,8 @@ final class HomeStore: ObservableObject {
     @Published private(set) var recentlyAdded30Days: [Track] = []
     @Published private(set) var topArtists: [Artist] = []
     @Published private(set) var topAlbums: [Album] = []
-    @Published private(set) var artistPlayCounts: [ArtistID: Int] = [:]
-    @Published private(set) var albumPlayCounts: [AlbumID: Int] = [:]
+    @Published private(set) var artistPlayCounts: [GlobalID: Int] = [:]
+    @Published private(set) var albumPlayCounts: [GlobalID: Int] = [:]
 
     private let defaults: UserDefaults
     private var snapshotTask: Task<Void, Never>?
@@ -92,8 +92,8 @@ final class HomeStore: ObservableObject {
 
     func refresh(
         catalog: LibraryCatalog,
-        playCounts: [TrackID: Int],
-        recentIDs: [TrackID],
+        playCounts: [String: Int],
+        recentIDs: [String],
         addedDates: [GlobalID: Date],
         dislikedTrackIDs: Set<GlobalID> = []
     ) {
@@ -330,7 +330,7 @@ final class DownloadStore: ObservableObject {
     private var packageMigrationsInFlight: Set<GlobalID> = []
     /// 当前活动服务器 ID。下载地址用活动连接器获取；若等待期间服务器切换，
     /// 不得把新服务器的音频写入旧服务器的缓存槽（P1-2）。
-    var serverIDProvider: @MainActor () -> ServerID? = { nil }
+    var canDownloadFromServer: @MainActor (ServerID) -> Bool = { _ in true }
 
     init(
         connector: any ServerConnecting,
@@ -436,11 +436,11 @@ final class DownloadStore: ObservableObject {
                 lastOperationError = failure.message
                 return
             }
-            // 等待下载地址期间服务器可能已切换：不允许用新服务器的地址写入旧服务器缓存槽。
-            if let activeServerID = serverIDProvider(), activeServerID != track.serverID {
+            // A delayed URL can arrive after its source was disabled.
+            if !canDownloadFromServer(track.serverID) {
                 let failure = DownloadFailureInfo(
                     kind: .interrupted,
-                    message: String(localized: "服务器已切换，本次下载已取消", bundle: .module)
+                    message: String(localized: "服务器已停用，本次下载已取消", bundle: .module)
                 )
                 records[globalID] = DownloadTaskInfo(trackID: track.id, status: .failed, failure: failure)
                 downloadingTrackIDs.remove(globalID)
