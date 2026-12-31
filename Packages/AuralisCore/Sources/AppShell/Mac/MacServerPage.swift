@@ -147,7 +147,7 @@ struct MacServerPage: View {
                 LabeledContent(String(localized: "状态", bundle: .module), value: String(localized: "尚未添加服务器", bundle: .module))
             case let .connecting(stage):
                 HStack { ProgressView().controlSize(.small); Text(stage.title) }
-            case let .connected(account, serverType, serverVersion, trackCount):
+            case let .connected(account, serverType, serverVersion, _):
                 LabeledContent(String(localized: "服务器名称", bundle: .module), value: account.displayName)
                 if let url = account.baseURL {
                     LabeledContent(String(localized: "地址", bundle: .module), value: Self.maskedURL(url))
@@ -155,7 +155,6 @@ struct MacServerPage: View {
                 LabeledContent(String(localized: "状态", bundle: .module), value: String(localized: "在线", bundle: .module))
                 if let serverType { LabeledContent(String(localized: "服务器类型", bundle: .module), value: serverType) }
                 if let serverVersion { LabeledContent(String(localized: "版本 / API", bundle: .module), value: serverVersion) }
-                LabeledContent(String(localized: "已同步", bundle: .module), value: String(localized: "\(trackCount) 首歌曲", bundle: .module))
             case let .failed(message):
                 LabeledContent(String(localized: "状态", bundle: .module), value: String(localized: "连接失败", bundle: .module))
                 Text(message).font(.caption)
@@ -226,8 +225,7 @@ struct MacServerPage: View {
         VStack(alignment: .leading, spacing: AuralisSpacing.small) {
             Text(String(localized: "音乐库同步", bundle: .module)).font(.headline)
                 .foregroundStyle(theme.colorTokens.primaryText.color)
-            Button(String(localized: "立即同步", bundle: .module)) { model.requestManualLibrarySync() }
-                .buttonStyle(.bordered)
+            CatalogSyncContent(model: model, theme: theme)
         }
     }
 

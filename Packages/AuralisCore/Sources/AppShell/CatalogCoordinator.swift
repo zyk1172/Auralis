@@ -18,6 +18,7 @@ public final class CatalogCoordinator: ObservableObject {
     /// 同步的可视状态。
     public enum SyncPhase: Equatable, Sendable {
         case idle
+        case queued
         case running(stage: String, processed: Int)
         case succeeded(tracks: Int, at: Date)
         /// 快速路径：本地与网络曲目数一致，判定目录已是最新，跳过整库拉取。
@@ -26,7 +27,17 @@ public final class CatalogCoordinator: ObservableObject {
         case cancelled
     }
 
-    @Published public private(set) var phase: SyncPhase = .idle
+    @Published private var phases: [ServerID: SyncPhase] = [:]
+    @Published public private(set) var syncingServerID: ServerID?
+
+    public func phase(for serverID: ServerID) -> SyncPhase {
+        phases[serverID] ?? .idle
+    }
+
+    private func setPhase(_ phase: SyncPhase, for serverID: ServerID) {
+        guard !disabledServerIDs.contains(serverID), phases[serverID] != phase else { return }
+        phases[serverID] = phase
+    }
 
     /// 一次同步成功完成后的回调（参数：serverID、本次处理曲目数）。
     /// AppShell 用它刷新曲库分类索引文件等派生数据。
@@ -45,7 +56,6 @@ public final class CatalogCoordinator: ObservableObject {
     private let lyricsCache: LyricsDiskCache
     private var synchronizer: LibrarySynchronizer?
     private var syncTask: Task<Void, Never>?
-    private var syncingServerID: ServerID?
     private struct SyncRequest {
         let serverID: ServerID
         let mode: LibrarySyncMode
@@ -53,6 +63,7 @@ public final class CatalogCoordinator: ObservableObject {
     }
     private var pendingSyncs: [SyncRequest] = []
     private var disabledServerIDs: Set<ServerID> = []
+    private var statusRefreshRevision: UInt64 = 0
     private let now: @Sendable () -> Date
 
     /// Foreground transitions are frequent (Control Center, calls, permission sheets). A recent
@@ -132,7 +143,7 @@ public final class CatalogCoordinator: ObservableObject {
         let localTrackCount = (try? await store.trackCount(serverID: account.id)) ?? 0
         let hasUsableLocalCatalog = localTrackCount > 0
         if hasUsableLocalCatalog, isInsideForegroundCooldown(status) {
-            phase = .upToDate(tracks: localTrackCount)
+            markUpToDateIfIdle(serverID: account.id, trackCount: localTrackCount)
             return
         }
         let mode: LibrarySyncMode = (status?.lastCompletedAt == nil && !hasUsableLocalCatalog)
@@ -155,10 +166,11 @@ public final class CatalogCoordinator: ObservableObject {
 
     /// 后台刷新入口（iOS BGAppRefresh / macOS 定时器都可调用）。
     public func backgroundRefresh(serverID: ServerID) async {
+        guard !disabledServerIDs.contains(serverID) else { return }
         let status = await currentStatus(for: serverID)
         let localTrackCount = (try? await store.trackCount(serverID: serverID)) ?? 0
         if localTrackCount > 0, isInsideForegroundCooldown(status) {
-            phase = .upToDate(tracks: localTrackCount)
+            markUpToDateIfIdle(serverID: serverID, trackCount: localTrackCount)
             return
         }
         startSync(serverID: serverID, mode: .incremental, skipIfUpToDate: true)
@@ -174,7 +186,11 @@ public final class CatalogCoordinator: ObservableObject {
     }
 
     public func cancelSync() {
+        let cancelled = pendingSyncs
         pendingSyncs.removeAll()
+        for request in cancelled where request.serverID != syncingServerID {
+            setPhase(.cancelled, for: request.serverID)
+        }
         cancelRunningSync()
     }
 
@@ -194,6 +210,7 @@ public final class CatalogCoordinator: ObservableObject {
     func disableSync(serverID: ServerID) {
         disabledServerIDs.insert(serverID)
         pendingSyncs.removeAll { $0.serverID == serverID }
+        phases.removeValue(forKey: serverID)
         if syncingServerID == serverID { cancelRunningSync() }
     }
 
@@ -207,17 +224,18 @@ public final class CatalogCoordinator: ObservableObject {
             } else {
                 pendingSyncs.append(request)
             }
+            if syncingServerID != serverID { setPhase(.queued, for: serverID) }
             return
         }
         syncingServerID = serverID
-        phase = .running(
+        setPhase(.running(
             stage: mode == .full
                 ? String(localized: "首次全量同步", bundle: .module)
                 : (skipIfUpToDate
                     ? String(localized: "检查本地目录是否最新", bundle: .module)
                     : String(localized: "增量同步", bundle: .module)),
             processed: 0
-        )
+        ), for: serverID)
         let syncStartedAt = ContinuousClock.now
         let serverHash = StartupPerformanceTrace.redactedServerID(serverID.rawValue)
         StartupPerformanceTrace.record(
@@ -234,6 +252,7 @@ public final class CatalogCoordinator: ObservableObject {
                     since: syncStartedAt,
                     metadata: .init(entityCount: completedTrackCount, serverIDHash: serverHash)
                 )
+                self.synchronizer = nil
                 self.syncTask = nil
                 self.syncingServerID = nil
                 if !self.pendingSyncs.isEmpty {
@@ -246,6 +265,10 @@ public final class CatalogCoordinator: ObservableObject {
             if mode == .incremental, skipIfUpToDate,
                let local = try? await store.trackCount(serverID: serverID),
                let probe = await connector.libraryRevisionProbe(serverID: serverID) {
+                guard !Task.isCancelled else {
+                    self.setPhase(.cancelled, for: serverID)
+                    return
+                }
                 observedProbe = probe
                 let stored = await store.remoteProbeState(for: serverID)
                 let countMatches = probe.songCount == local
@@ -266,7 +289,7 @@ public final class CatalogCoordinator: ObservableObject {
                         probedAt: probe.fetchedAt,
                         markValidated: false
                     )
-                    self.phase = .upToDate(tracks: local)
+                    self.setPhase(Task.isCancelled ? .cancelled : .upToDate(tracks: local), for: serverID)
                     return
                 }
                 effectiveMode = .full
@@ -282,20 +305,23 @@ public final class CatalogCoordinator: ObservableObject {
                 } else {
                     stage = String(localized: "定期完整校验单曲元数据", bundle: .module)
                 }
-                self.phase = .running(stage: stage, processed: 0)
+                self.setPhase(.running(stage: stage, processed: 0), for: serverID)
             }
-            guard let synchronizer = await connector.makeSynchronizer(serverID: serverID, store: store) else {
-                self.phase = .failed(String(localized: "未连接服务器，无法同步目录", bundle: .module))
-                return
-            }
-            self.synchronizer = synchronizer
             do {
+                try Task.checkCancellation()
+                let candidate = await connector.makeSynchronizer(serverID: serverID, store: store)
+                try Task.checkCancellation()
+                guard let synchronizer = candidate else {
+                    self.setPhase(.failed(String(localized: "未连接服务器，无法同步目录", bundle: .module)), for: serverID)
+                    return
+                }
+                self.synchronizer = synchronizer
                 let report = try await synchronizer.sync(serverID: serverID, mode: effectiveMode) { progress in
                     await MainActor.run {
-                        self.phase = .running(
+                        self.setPhase(.running(
                             stage: Self.stageTitle(progress.stage, section: progress.section),
                             processed: progress.processedCount
-                        )
+                        ), for: serverID)
                     }
                 }
                 self.lastReport = report
@@ -315,17 +341,17 @@ public final class CatalogCoordinator: ObservableObject {
                         markValidated: effectiveMode == .full
                     )
                 }
-                self.phase = .succeeded(tracks: report.trackCount, at: report.completedAt)
+                self.setPhase(.succeeded(tracks: report.trackCount, at: report.completedAt), for: serverID)
                 await self.refreshStatuses()
                 self.onSyncCompleted?(serverID, report.trackCount)
             } catch is CancellationError {
-                self.phase = .cancelled
+                self.setPhase(.cancelled, for: serverID)
             } catch let error as LibrarySyncError {
-                self.phase = .failed(Self.describe(error))
+                self.setPhase(.failed(Self.describe(error)), for: serverID)
             } catch {
                 // 统一分类：本地网络被拒 / 超时 / 认证 / HTTP / OpenSubsonic 解码 /
                 // SQLite 读写失败等各有明确文案，不能全部退化成笼统的「同步失败」。
-                self.phase = .failed(ConnectionErrorDescription.describe(error))
+                self.setPhase(.failed(ConnectionErrorDescription.describe(error)), for: serverID)
             }
         }
     }
@@ -333,17 +359,25 @@ public final class CatalogCoordinator: ObservableObject {
     // MARK: - Status
 
     public func refreshStatuses() async {
-        let servers = (try? await store.listServers()) ?? []
+        statusRefreshRevision &+= 1
+        let revision = statusRefreshRevision
+        guard let servers = try? await store.listServers() else { return }
         var result: [CatalogSyncStatus] = []
         for server in servers {
             let running = (syncingServerID == server.id)
             result.append(await store.syncStatus(for: server.id, isRunning: running))
         }
+        guard statusRefreshRevision == revision else { return }
         statuses = result
     }
 
     private func currentStatus(for serverID: ServerID) async -> CatalogSyncStatus? {
         await store.syncStatus(for: serverID)
+    }
+
+    private func markUpToDateIfIdle(serverID: ServerID, trackCount: Int) {
+        guard syncingServerID != serverID, !pendingSyncs.contains(where: { $0.serverID == serverID }) else { return }
+        setPhase(.upToDate(tracks: trackCount), for: serverID)
     }
 
     private func isInsideForegroundCooldown(_ status: CatalogSyncStatus?) -> Bool {
@@ -374,7 +408,6 @@ public final class CatalogCoordinator: ObservableObject {
         await trackCache.removeAll(forServer: serverID)
         await lyricsCache.removeAll(forServer: serverID)
         await refreshStatuses()
-        if syncTask == nil { phase = .idle }
     }
 
     // MARK: - Helpers
