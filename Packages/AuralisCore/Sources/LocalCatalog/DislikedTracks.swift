@@ -59,22 +59,18 @@ extension LocalCatalogStore {
 
     /// 返回“不喜欢”的真实曲目（按设置时间倒序），`limit == nil` 时不限量。
     public func dislikedTracks(serverID: ServerID, limit: Int? = nil) throws -> [Track] {
-        let ids = try dislikedTrackIDs(serverID: serverID)
-        guard !ids.isEmpty else { return [] }
-        let tracks = try allTracks(serverID: serverID)
-        let byID = Dictionary(uniqueKeysWithValues: tracks.map {
-            (GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue), $0)
-        })
-        let ordered = try db.query(
-            "SELECT global_id FROM disliked_tracks WHERE server_id = ? ORDER BY created_at DESC",
-            [.text(serverID.rawValue)]
-        ).compactMap { row -> Track? in
-            guard let id = row["global_id"]?.string, let gid = GlobalID(id) else { return nil }
-            return byID[gid]
-        }
-        if let limit, limit >= 0 {
-            return Array(ordered.prefix(limit))
-        }
+        try dislikedTracks(serverIDs: [serverID], limit: limit)
+    }
+
+    public func dislikedTracks(serverIDs: Set<ServerID>, limit: Int? = nil) throws -> [Track] {
+        guard !serverIDs.isEmpty else { return [] }
+        let placeholders = serverIDs.map { _ in "?" }.joined(separator: ", ")
+        let ids = try db.query(
+            "SELECT global_id FROM disliked_tracks WHERE server_id IN (\(placeholders)) ORDER BY created_at DESC, global_id",
+            serverIDs.map { .text($0.rawValue) }
+        ).compactMap { $0["global_id"]?.string.flatMap(GlobalID.init) }
+        let ordered = try ids.compactMap { try getTrack($0) }
+        if let limit, limit >= 0 { return Array(ordered.prefix(limit)) }
         return ordered
     }
 

@@ -76,11 +76,11 @@ System Prompt 能力摘要、`capabilities_get`、诊断均来自 `AgentCapabili
 
 # Execution Philosophy
 
-Auralis uses a provider-first conversation loop and a permissive registered-tool
-runtime. `ToolRuntime` remains the only side-effect boundary: it validates the
-call and checks a least-privilege `SideEffectAuthorizationContext` derived from
-the user's original task. Irreversible deletion still has its separate UI
-confirmation gate.
+Auralis uses a provider-first conversation loop with a registered-tool runtime.
+Before a write, `ToolRuntime` validates its arguments, checks the run lease and
+requires the canonical operation in the original user's authorization.
+Trusted fixed workflows can execute the steps implied by the requested outcome.
+Irreversible deletion additionally requires confirmation for that run.
 
 A user's explicit natural-language request authorizes only the requested canonical operation(s).
 

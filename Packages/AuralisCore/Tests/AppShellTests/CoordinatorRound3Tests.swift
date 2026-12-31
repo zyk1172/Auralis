@@ -2,7 +2,7 @@
 import AIKit
 import AgentKit
 import Application
-import AppShell
+@testable import AppShell
 import Domain
 import Foundation
 import LocalCatalog
@@ -1189,4 +1189,86 @@ func recommendationIndexProcessesThreeBatchesThroughCoordinator() async throws {
     #expect(finalStatus.pendingUniqueTracks == 0)
     #expect(provider.completionCount == 4)
     #expect(provider.batchSizes == [8, 8, 4])
+}
+
+@Test("Disabling AI blocks chat and headless provider work while local reads still run")
+@MainActor
+func assistantDisabledStopsProvider() async throws {
+    let suiteName = "auralis-disabled-ai-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    defaults.set(false, forKey: AIConnectionSettings.assistantEnabledKey)
+    defaults.set(true, forKey: AgentCoordinator.consentGivenDefaultsKey)
+    let model = AuralisAppModel(
+        connector: NoRestoreConnector(result: makeResult(tracks: [])),
+        defaults: defaults, storeURL: temporaryCatalogURL()
+    )
+    let coordinator = AgentCoordinator(
+        model: model, coordinator: model.catalogCoordinator,
+        directory: temporaryAgentDirectory(), assistantDefaults: defaults
+    )
+    let session = await coordinator.newSession()
+    let provider = ScriptedAIProvider(actionBatches: [], closing: "Unexpected provider response")
+    let disabled = await coordinator.sendAndWait("你好，讲一个短故事", provider: provider)
+    #expect(disabled == AIConnectionSettings.assistantDisabledMessage)
+    coordinator.send("你好，再讲一个短故事", provider: provider)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while coordinator.isRunning, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(!coordinator.isRunning)
+    await coordinator.activate(session)
+    #expect(coordinator.messages.flatMap(\.messages).compactMap { block in
+        if case let .text(text) = block { return text }
+        return nil
+    }.filter { $0 == AIConnectionSettings.assistantDisabledMessage }.count == 2)
+    let localReply = await coordinator.sendAndWait("查看曲库统计", provider: provider)
+    #expect(localReply.contains("首歌曲"))
+    #expect(coordinator.pendingConsent == nil)
+}
+
+@Test("First-send consent stays bound to its run and background deletion releases the wait")
+@MainActor
+func firstSendConsentFollowsSession() async throws {
+    let suiteName = "auralis-consent-isolation-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    defaults.set("http://127.0.0.1:1", forKey: "auralis.ai.baseURL")
+    let model = AuralisAppModel(
+        connector: NoRestoreConnector(result: makeResult(tracks: [])),
+        defaults: defaults, storeURL: temporaryCatalogURL()
+    )
+    let coordinator = AgentCoordinator(
+        model: model, coordinator: model.catalogCoordinator,
+        directory: temporaryAgentDirectory(), assistantDefaults: defaults
+    )
+    let a = await coordinator.newSession()
+    let b = await coordinator.newSession()
+    func awaitConsent() async throws -> AIPrivacyConsentRequest {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while coordinator.pendingConsent == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try #require(coordinator.pendingConsent)
+    }
+    await coordinator.activate(a)
+    coordinator.send("帮我写一句问候语")
+    let requestA = try await awaitConsent()
+    await coordinator.activate(b)
+    #expect(coordinator.pendingConsent == nil)
+    coordinator.send("给我讲一句笑话")
+    let requestB = try await awaitConsent()
+    #expect(requestA.id != requestB.id)
+    coordinator.denyConsent(requestA.id)
+    #expect(coordinator.pendingConsent?.id == requestB.id)
+    coordinator.cancel()
+    #expect(coordinator.pendingConsent == nil)
+
+    await coordinator.activate(a)
+    #expect(coordinator.pendingConsent?.id == requestA.id)
+    await coordinator.activate(b)
+    await coordinator.delete(a)
+    #expect(coordinator.pendingConsent == nil)
+    #expect(!coordinator.isRunning)
+    #expect(!defaults.bool(forKey: AgentCoordinator.consentGivenDefaultsKey))
 }

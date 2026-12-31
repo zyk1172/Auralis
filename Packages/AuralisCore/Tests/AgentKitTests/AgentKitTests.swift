@@ -12,6 +12,7 @@ import Testing
 /// Records every AgentBridge call so tests can assert on side effects without a real player/server.
 class MockAgentBridge: AgentBridge, @unchecked Sendable {
     let activeServerIDValue: ServerID?
+    var enabledServerIDs: Set<ServerID>?
     private(set) var playedTracks: [GlobalID] = []
     private(set) var serverPlayedTracks: [GlobalID] = []
     private(set) var likedTracks: [GlobalID] = []

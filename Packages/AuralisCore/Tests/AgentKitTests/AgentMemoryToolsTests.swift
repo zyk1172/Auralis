@@ -72,8 +72,8 @@ private final class MemoryStubSystemService: AgentSystemService, @unchecked Send
     func networkStatus() async -> AgentNetworkStatus { AgentNetworkStatus() }
     func audioRoute() async -> AgentAudioRoute { AgentAudioRoute() }
     func storageStatus() async -> AgentStorageStatus { AgentStorageStatus() }
-    func lyrics(for trackID: TrackID) async -> AgentLyricsResult { AgentLyricsResult() }
-    func downloadOffline(trackID: TrackID) async -> Bool { true }
+    func lyrics(for globalID: GlobalID) async -> AgentLyricsResult { AgentLyricsResult() }
+    func downloadOffline(globalID: GlobalID) async -> Bool { true }
     func cacheStatus() async -> AgentCacheStatus { AgentCacheStatus() }
     func nowPlayingStatus() async -> AgentNowPlayingStatus { AgentNowPlayingStatus(title: "", artist: "", consistentWithApp: true) }
     func brokenArtwork(limit: Int) async -> [String] { [] }
@@ -230,9 +230,8 @@ struct AgentMemoryToolsTests {
         #expect(result.success)
         #expect(service.memories.count == 1)
 
-        // Reversible local writes do not require a second exact-operation
-        // grant. This is the regression for the former Runtime
-        // The old semantic authorization failure must not recur.
+        // The measured model runtime receives the authorization derived
+        // from the user's explicit memory request.
         let runID = UUID()
         let runtimeResult = await ToolRuntime.execute(
             ToolCall(name: "memory_save", arguments: [
@@ -243,6 +242,7 @@ struct AgentMemoryToolsTests {
             catalog: catalog,
             serverID: nil,
             systemService: service,
+            authorizationContext: SideEffectAuthorizationContext(originalUserRequest: "请记住我的偏好"),
             executionLease: ToolExecutionLease(runID: runID, sessionID: runID, generation: 0)
         )
         #expect(runtimeResult.success)

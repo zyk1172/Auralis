@@ -73,8 +73,8 @@ struct CustomToolRegistryTests {
         #expect(descriptor.derivedAuthorizationOperations == [.playlistDelete])
     }
 
-    @Test("Custom Tool keeps operation metadata without blocking local execution")
-    func customToolRetainsOperationMetadataWithoutExecutionWhitelist() async throws {
+    @Test("A custom workflow requires authorization for every write step")
+    func customToolRequiresEveryOperation() async throws {
         let registry = makeRegistry()
         let manifest = CustomToolManifest(
             name: "添加并改名歌单",
@@ -89,7 +89,7 @@ struct CustomToolRegistryTests {
         #expect(descriptor.derivedAuthorizationOperations == [.playlistAdd, .playlistRename])
 
         let addOnly = SideEffectAuthorizationContext(originalUserRequest: "把歌曲加入歌单")
-        #expect(addOnly.allows(descriptor))
+        #expect(!addOnly.allows(descriptor))
         #expect(addOnly.allowedOperations == [.playlistAdd])
 
         let both = SideEffectAuthorizationContext(originalUserRequest: "把歌曲加入歌单并重命名歌单")

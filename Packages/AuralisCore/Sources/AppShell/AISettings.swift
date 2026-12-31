@@ -194,6 +194,13 @@ struct AIConnectionSettings: Sendable {
     /// than the legacy/default placeholder.
     var hasKnownContextWindow: Bool
 
+    static let assistantEnabledKey = "auralis.ai.enabled"
+    static var assistantDisabledMessage: String { String(localized: "AI 功能已关闭", bundle: .module) }
+
+    static func isAssistantEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: assistantEnabledKey) as? Bool != false
+    }
+
     static let credentialID = CredentialID(rawValue: "ai.provider.api-key")
 
     enum Keys {

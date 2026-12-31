@@ -77,11 +77,10 @@ enum TagRecommendationTool {
         query.hasIntent
     }
 
-    static func execute(_ call: ToolCall, descriptor: ToolDescriptor, catalog: LocalCatalogStore, serverID: ServerID?) async throws -> ToolResult {
+    static func execute(_ call: ToolCall, descriptor: ToolDescriptor, catalog: LocalCatalogStore, serverIDs: [ServerID]) async throws -> ToolResult {
         let limit = (try? call.int("limit")) ?? 20
         let query = try query(call, limit: limit)
-        let servers = [serverID, LocalCatalogOverlay.localServerID].compactMap { $0 }
-        let picks = try await catalog.recommendByTags(serverIDs: servers, query: query)
+        let picks = try await catalog.recommendByTags(serverIDs: serverIDs, query: query)
         let reasons = Dictionary(uniqueKeysWithValues: picks.map {
             (GlobalID(serverID: $0.track.serverID, remoteID: $0.track.id.rawValue).description, $0.matchedTags)
         })

@@ -101,7 +101,7 @@ struct AssistantView: View {
     let theme: BuiltInTheme
 
     @ObservedObject private var agent: AgentCoordinator
-    @AppStorage("auralis.ai.enabled") private var aiEnabled = true
+    @AppStorage(AIConnectionSettings.assistantEnabledKey) private var aiEnabled = true
     @State private var presentedSheet: AssistantSheet?
     @State private var renamingSession: AgentSession?
     @State private var renameText = ""
@@ -128,6 +128,7 @@ struct AssistantView: View {
     private var isLive: Bool { aiEnabled && settings.isComplete }
 
     var body: some View {
+        let presentedConsent = agent.pendingConsent
         VStack(spacing: 0) {
 #if os(iOS)
             // AI 助手标题固定在与首页 / 音乐库相同的左上层级；
@@ -218,18 +219,15 @@ struct AssistantView: View {
                 // 将 denyConsent 延迟到当前 transaction 结束后的下一 main runloop：
                 // 还要绑定 request id，避免旧 alert 的迟到 dismiss 误拒绝新请求。
                 set: { isPresented in
-                    guard !isPresented, let consentID = agent.pendingConsent?.id else { return }
-                    DispatchQueue.main.async {
-                        guard agent.pendingConsent?.id == consentID else { return }
-                        agent.denyConsent()
-                    }
+                    guard !isPresented, let consentID = presentedConsent?.id else { return }
+                    DispatchQueue.main.async { agent.denyConsent(consentID) }
                 }
             ),
             presenting: agent.pendingConsent
-        ) { _ in
-            Button(String(localized: "允许一次", bundle: .module)) { agent.approveConsent(remember: false) }
-            Button(String(localized: "允许并记住", bundle: .module)) { agent.approveConsent(remember: true) }
-            Button(String(localized: "取消", bundle: .module), role: .cancel) { agent.denyConsent() }
+        ) { consent in
+            Button(String(localized: "允许一次", bundle: .module)) { agent.approveConsent(consent.id, remember: false) }
+            Button(String(localized: "允许并记住", bundle: .module)) { agent.approveConsent(consent.id, remember: true) }
+            Button(String(localized: "取消", bundle: .module), role: .cancel) { agent.denyConsent(consent.id) }
         } message: { consent in
             Text("\(consent.purpose)\n\(consent.fields.map { "· \($0)" }.joined(separator: "\n"))")
         }
@@ -698,7 +696,7 @@ struct AssistantView: View {
                         .lineLimit(1)
                 } else {
                     Label(
-                        String(localized: "未配置模型接口", bundle: .module),
+                        aiEnabled ? String(localized: "未配置模型接口", bundle: .module) : AIConnectionSettings.assistantDisabledMessage,
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.subheadline)
@@ -746,7 +744,7 @@ struct AssistantView: View {
                     .foregroundStyle(theme.colorTokens.success.color)
                     .lineLimit(1)
             } else {
-                Label(String(localized: "未配置模型接口", bundle: .module), systemImage: "exclamationmark.triangle.fill")
+                Label(aiEnabled ? String(localized: "未配置模型接口", bundle: .module) : AIConnectionSettings.assistantDisabledMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline)
                     .foregroundStyle(theme.colorTokens.warning.color)
                     .lineLimit(1)

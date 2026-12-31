@@ -133,7 +133,12 @@ public final class AgentCoordinator: ObservableObject {
     private var runModes: [UUID: RunMode] = [:]
     private var runLeases: [UUID: ToolExecutionLease] = [:]
     private var runIDsBySession: [UUID: UUID] = [:]
-    private var consentContinuation: CheckedContinuation<AIConsentDecision, Never>?
+    private struct ConsentWait {
+        let request: AIPrivacyConsentRequest
+        let continuation: CheckedContinuation<AIConsentDecision, Never>
+    }
+    private var consentWaits: [UUID: ConsentWait] = [:]
+    private let assistantDefaults: UserDefaults
     /// Destructive confirmations belong to the run that requested them.  A
     /// single coordinator can keep a background run waiting while another
     /// session is active; a global continuation would either block the wrong
@@ -184,11 +189,13 @@ public final class AgentCoordinator: ObservableObject {
         directory: URL? = nil,
         musicEnrichment: MusicEnrichmentService? = nil,
         webService: (any AgentWebService)? = nil,
-        privacyPermissionsOverride: AIPrivacyPermissions? = nil
+        privacyPermissionsOverride: AIPrivacyPermissions? = nil,
+        assistantDefaults: UserDefaults = .standard
     ) {
         self.model = model
         self.catalog = coordinator.store
         self.privacyPermissionsOverride = privacyPermissionsOverride
+        self.assistantDefaults = assistantDefaults
         self.bridge = AuralisAgentBridge(model: model, coordinator: coordinator)
         let dir = directory ?? Self.defaultDirectory()
         let memoryStore = AgentMemoryStore(directory: dir)
@@ -306,17 +313,16 @@ public final class AgentCoordinator: ObservableObject {
 
     public func activate(_ id: UUID) async {
         activeSessionID = id
-        // SessionStore is the durable user-facing transcript. Sanitize again at
-        // this read boundary so IDs written by older builds cannot reappear after
-        // activation/restart.
-        messages = (await sessionStore.session(id)?.messages ?? [])
-            .map(AgentUserFacingSanitizer.chatMessage)
         let runID = runIDsBySession[id]
         currentRunID = runID
         runTask = runID.flatMap { runTasks[$0] }
         currentExecutionLease = runID.flatMap { runLeases[$0] }
         runPresentationState = runID.flatMap { runPresentationStates[$0] }
         refreshActiveRunState()
+        // Apply the transcript only if the requested session is still active.
+        let restored = await sessionStore.session(id)?.messages ?? []
+        guard activeSessionID == id else { return }
+        messages = restored.map(AgentUserFacingSanitizer.chatMessage)
     }
 
     public func rename(_ id: UUID, to title: String) async {
@@ -578,9 +584,12 @@ public final class AgentCoordinator: ObservableObject {
         // the setting for every new run so enabling/disabling Tavily in
         // Settings takes effect without rebuilding the Coordinator.
         webRouter?.setConfiguredFullSearch(Self.configuredTavilyBackend())
-        let aiSettings = AIConnectionSettings()
+        let aiSettings = AIConnectionSettings(defaults: assistantDefaults)
+        let aiEnabled = AIConnectionSettings.isAssistantEnabled(defaults: assistantDefaults)
         let isDirectPlayback = ToolLoop.directPlaybackTool(for: trimmed) != nil
-        let resolvedProvider = provider ?? (isDirectPlayback ? nil : aiSettings.makeProvider(timeout: ToolLoop.extendedRoundTimeout))
+        let resolvedProvider = aiEnabled
+            ? (provider ?? (isDirectPlayback ? nil : aiSettings.makeProvider(timeout: ToolLoop.extendedRoundTimeout)))
+            : nil
         // 首次外发确认只对「从用户设置解析出的真实 provider」生效；注入的 provider
         // 仅用于测试（MockAIProvider / ScriptedAIProvider），不经过真实外发，无需确认。
         let needsFirstSendConsent = provider == nil && resolvedProvider != nil
@@ -682,6 +691,15 @@ public final class AgentCoordinator: ObservableObject {
             // loop; otherwise CompletionEvaluator and task persistence become
             // an accidental capability boundary for ordinary questions.
             let requestSemantics = AgentRequestSemantics.analyze(trimmed, historyText: historyText)
+            if !aiEnabled, !isDirectPlayback, requestSemantics.directReadCapability == nil {
+                await self.receive(.init(role: .user, messages: [.text(trimmed)]), sessionID: sessionID, runID: runID)
+                await self.receive(
+                    .init(role: .assistant, messages: [.text(AIConnectionSettings.assistantDisabledMessage)]),
+                    sessionID: sessionID, runID: runID
+                )
+                self.finishOwnedRun(runID)
+                return
+            }
             let canUseGenericConversation = !requestSemantics.requiresSideEffect
                 && requestSemantics.domain != .recommendation
                 && resolvedPolicy.completion != .appreciationWithEvidence
@@ -1137,6 +1155,7 @@ public final class AgentCoordinator: ObservableObject {
         // A run that exits while waiting for approval must fail closed and
         // release only its own continuation.  Never leave a confirmation
         // belonging to a finished run visible in another session.
+        resolveConsent(.deny, for: runID)
         resolveOperationConfirmation(false, for: runID)
         runLeases[runID]?.revoke()
         if currentExecutionLease?.runID == runID {
@@ -1208,7 +1227,6 @@ public final class AgentCoordinator: ObservableObject {
         runTask = nil
         currentRunID = nil
         currentExecutionLease = nil
-        resolveConsent(.deny)
         resolveOperationConfirmation(false, for: cancelledRunID)
         refreshActiveRunState()
         if markTaskCancelled, let taskID = activeTask?.id {
@@ -1227,6 +1245,7 @@ public final class AgentCoordinator: ObservableObject {
         let task = runTasks[runID]
         // Revoke the UI approval wait before cancelling the async task.  Task
         // cancellation alone cannot resume a CheckedContinuation.
+        resolveConsent(.deny, for: runID)
         resolveOperationConfirmation(false, for: runID)
         runLeases[runID]?.revoke()
         task?.cancel()
@@ -1268,6 +1287,8 @@ public final class AgentCoordinator: ObservableObject {
             isRunning = running
         }
         let activeRunID = activeSessionID.flatMap { runIDsBySession[$0] }
+        let consent = activeRunID.flatMap { consentWaits[$0]?.request }
+        if consent?.id != pendingConsent?.id { pendingConsent = consent }
         let confirmation = activeRunID.flatMap { operationConfirmations[$0] }
         // PendingConfirmation 用稳定 id 比较；不改变其业务语义。
         if confirmation?.id != pendingOperationConfirmation?.id {
@@ -1570,15 +1591,16 @@ public final class AgentCoordinator: ObservableObject {
         _ request: AIPrivacyConsentRequest,
         runID: UUID
     ) async -> AIConsentDecision {
-        if UserDefaults.standard.bool(forKey: Self.consentGivenDefaultsKey) {
+        guard !Task.isCancelled, runSessions[runID] != nil, runLeases[runID]?.isValidSnapshot == true else {
+            return .deny
+        }
+        if assistantDefaults.bool(forKey: Self.consentGivenDefaultsKey) {
             return .allowAndRemember
         }
-        if runModes[runID] == .headless { return .deny }
-        // 上一个确认还没结束时直接拒绝，避免弹窗互相覆盖。
-        guard consentContinuation == nil else { return .deny }
-        pendingConsent = request
+        guard runModes[runID] == .interactive, consentWaits[runID] == nil else { return .deny }
         return await withCheckedContinuation { continuation in
-            consentContinuation = continuation
+            consentWaits[runID] = ConsentWait(request: request, continuation: continuation)
+            refreshActiveRunState()
         }
     }
 
@@ -1625,22 +1647,27 @@ public final class AgentCoordinator: ObservableObject {
         continuation?.resume(returning: approved)
     }
 
-    public func approveConsent(remember: Bool) {
-        resolveConsent(remember ? .allowAndRemember : .allowOnce)
-    }
-
-    public func denyConsent() {
-        resolveConsent(.deny)
-    }
-
-    private func resolveConsent(_ decision: AIConsentDecision) {
-        guard let continuation = consentContinuation else { return }
-        consentContinuation = nil
-        pendingConsent = nil
-        if case .allowAndRemember = decision {
-            UserDefaults.standard.set(true, forKey: Self.consentGivenDefaultsKey)
+    public func approveConsent(_ requestID: UUID, remember: Bool) {
+        guard let runID = currentRunID, consentWaits[runID]?.request.id == requestID else { return }
+        guard AIConnectionSettings.isAssistantEnabled(defaults: assistantDefaults) else {
+            resolveConsent(.deny, for: runID)
+            return
         }
-        continuation.resume(returning: decision)
+        resolveConsent(remember ? .allowAndRemember : .allowOnce, for: runID)
+    }
+
+    public func denyConsent(_ requestID: UUID) {
+        guard let runID = currentRunID, consentWaits[runID]?.request.id == requestID else { return }
+        resolveConsent(.deny, for: runID)
+    }
+
+    private func resolveConsent(_ decision: AIConsentDecision, for runID: UUID) {
+        guard let wait = consentWaits.removeValue(forKey: runID) else { return }
+        if case .allowAndRemember = decision {
+            assistantDefaults.set(true, forKey: Self.consentGivenDefaultsKey)
+        }
+        wait.continuation.resume(returning: decision)
+        refreshActiveRunState()
     }
 
     /// 未授权首次外发时的本地提示（不发起任何网络请求）。

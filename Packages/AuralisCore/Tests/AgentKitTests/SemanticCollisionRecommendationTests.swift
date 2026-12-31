@@ -61,7 +61,7 @@ struct SemanticCollisionRecommendationTests {
             "minimumPreferredMatches": .number(2),
         ])
         let descriptor = try #require(AgentToolRegistry.descriptor(for: call.name))
-        let result = try await SemanticCollisionRecommendation.execute(call, descriptor: descriptor, catalog: store, serverID: server)
+        let result = try await SemanticCollisionRecommendation.execute(call, descriptor: descriptor, catalog: store, serverIDs: [server])
         #expect(result.facts["recommendation.collision.matched"] == "1")
         #expect(result.facts["recommendation.collision.tag_supplemented"] == "1")
         #expect(result.facts["recommendation.collision.fallback_needed"] == "true")
@@ -89,7 +89,7 @@ struct SemanticCollisionRecommendationTests {
             "targetCount": .number(2), "maxPerArtist": .number(1), "preferTags": .array([.string("mood.calm")]),
         ])
         let descriptor = try #require(AgentToolRegistry.descriptor(for: call.name))
-        let result = try await SemanticCollisionRecommendation.execute(call, descriptor: descriptor, catalog: store, serverID: server)
+        let result = try await SemanticCollisionRecommendation.execute(call, descriptor: descriptor, catalog: store, serverIDs: [server])
         #expect(result.facts["recommendation.collision.matched"] == "1")
         #expect(result.facts["recommendation.collision.tag_supplemented"] == "1")
         #expect(result.facts["recommendation.collision.fallback_needed"] == "false")

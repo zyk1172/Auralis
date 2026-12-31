@@ -25,10 +25,10 @@ private final class StubSystemService: AgentSystemService, @unchecked Sendable {
     func networkStatus() async -> AgentNetworkStatus { AgentNetworkStatus(networkType: "wifi", isOffline: false, isServerReachable: true, isConstrained: false) }
     func audioRoute() async -> AgentAudioRoute { AgentAudioRoute(outputName: "耳机", outputType: "headphones") }
     func storageStatus() async -> AgentStorageStatus { AgentStorageStatus(offlineAudioBytes: 0, offlineAudioCount: 3, freeBytes: 1024 * 1024 * 1024) }
-    func lyrics(for trackID: TrackID) async -> AgentLyricsResult {
+    func lyrics(for globalID: GlobalID) async -> AgentLyricsResult {
         AgentLyricsResult(hasLyrics: true, isSynced: true, lineCount: 1, plainText: "绝密歌词正文")
     }
-    func downloadOffline(trackID: TrackID) async -> Bool { true }
+    func downloadOffline(globalID: GlobalID) async -> Bool { true }
     func cacheStatus() async -> AgentCacheStatus { AgentCacheStatus(offlineAudioBytes: 1024 * 1024, offlineAudioCount: 3) }
     func nowPlayingStatus() async -> AgentNowPlayingStatus { AgentNowPlayingStatus(title: "A", artist: "B", consistentWithApp: true) }
     func recentlyAdded(days: Int, limit: Int) async -> [TrackCard] { [] }
@@ -696,9 +696,8 @@ func v2FavoriteAndRatingPrivacyGate() async throws {
     #expect(trustedMutation.success)
     #expect(await trustedBridge.likedTracks.contains(GlobalID(serverID: serverID, remoteID: "private-track")))
 
-    // The canonical Runtime boundary must not require a second exact-operation
-    // grant for an ordinary reversible local mutation. Disclosure controls
-    // what is sent to a provider, not whether the local executor can run.
+    // A model run needs authorization from the original request, independently
+    // of whether the result can be disclosed to the provider.
     let mutationCall = ToolCall(
         name: "favorite_set",
         arguments: ["targetType": "song", "targetID": "s:private-track", "value": "true"]
@@ -710,9 +709,11 @@ func v2FavoriteAndRatingPrivacyGate() async throws {
         serverID: serverID,
         systemService: nil,
         privacyPermissions: AIPrivacyPermissions(),
+        authorizationContext: SideEffectAuthorizationContext(originalUserRequest: "播放这首歌"),
         executionLease: ToolExecutionLease(runID: UUID(), sessionID: UUID(), generation: 1)
     )
-    #expect(missingAuthorization.success)
+    #expect(!missingAuthorization.success)
+    #expect(missingAuthorization.failure?.code == "operation_not_authorized")
 
     let authorizedBridge = MockAgentBridge(activeServerID: serverID)
     let authorization = SideEffectAuthorizationContext(originalUserRequest: "收藏这首歌")
@@ -1577,5 +1578,123 @@ struct MusicDownloadHistoryTests {
 
     private func makeV2StoreAndBridge() throws -> (LocalCatalogStore, MockAgentBridge) {
         (try makeV2Store(), MockAgentBridge(activeServerID: "s"))
+    }
+}
+
+@Suite("Assistant enabled catalog sources")
+struct AssistantCatalogSourceTests {
+    @Test("Canonical search, entity resolution, summary and recent history use the enabled sources")
+    func searchAndSummary() async throws {
+        let store = try makeV2Store()
+        let primary = makeV2Track(serverID: "primary", remoteID: "shared", title: "PrimaryUnique")
+        let secondary = makeV2Track(serverID: "secondary", remoteID: "shared", title: "SecondaryUnique")
+        let local = makeV2Track(serverID: LocalCatalogOverlay.localServerID, remoteID: "shared", title: "LocalUnique")
+        let disabled = makeV2Track(serverID: "disabled", remoteID: "shared", title: "DisabledUnique")
+        for track in [primary, secondary, local, disabled] {
+            try await seedV2(store, [track])
+        }
+        try await store.recordPlay(secondary.globalID, completed: true)
+        try await store.recordPlay(disabled.globalID, completed: true)
+        let bridge = MockAgentBridge(activeServerID: "primary")
+        bridge.enabledServerIDs = ["primary", "secondary"]
+        for name in ["library_search", "library_resolve_entity"] {
+            for track in [primary, secondary, local] {
+                let result = await AgentToolkit.executeV2(
+                    ToolCall(name: name, arguments: ["query": .string(track.title), "kind": .string("song")]),
+                    bridge: bridge, catalog: store, serverID: "primary", systemService: nil
+                )
+                if case let .trackCards(cards) = result.payload {
+                    #expect(cards.map(\.globalID) == [track.globalID])
+                } else {
+                    Issue.record("Expected \(name) to find \(track.globalID)")
+                }
+            }
+        }
+
+        let summary = await AgentToolkit.executeV2(
+            ToolCall(name: "library_get_summary"), bridge: bridge, catalog: store, serverID: "primary", systemService: nil
+        )
+        #expect(summary.summary.contains("3 首歌曲"))
+        let history = await AgentToolkit.executeV2(
+            ToolCall(name: "library_get_recently_played", arguments: ["limit": .number(1)]),
+            bridge: bridge, catalog: store, serverID: "primary", systemService: nil
+        )
+        if case let .trackCards(cards) = history.payload {
+            #expect(cards.map(\.globalID) == [secondary.globalID])
+        } else {
+            Issue.record("Disabled history must not fill the result limit")
+        }
+
+        bridge.enabledServerIDs = []
+        let localOnly = await AgentToolkit.executeV2(
+            ToolCall(name: "library_search", arguments: [
+                "query": .string("PrimaryUnique SecondaryUnique DisabledUnique LocalUnique"), "kind": .string("song"),
+            ]),
+            bridge: bridge, catalog: store, serverID: nil, systemService: nil
+        )
+        if case let .trackCards(cards) = localOnly.payload {
+            #expect(cards.map(\.globalID) == [local.globalID])
+        } else {
+            Issue.record("Expected to find local files after disconnecting every server")
+        }
+    }
+
+    @Test("Semantic grounding and indexed recommendations include non-default sources and exclude disabled sources")
+    func recommendations() async throws {
+        let store = try makeV2Store()
+        let secondary = makeV2Track(serverID: "secondary", remoteID: "shared", title: "SecondaryUnique")
+        let local = makeV2Track(serverID: LocalCatalogOverlay.localServerID, remoteID: "shared", title: "LocalUnique")
+        let disabled = makeV2Track(serverID: "disabled", remoteID: "shared", title: "DisabledUnique")
+        for track in [secondary, local, disabled] {
+            try await seedV2(store, [track])
+            _ = try await store.writeRecommendationIndex([
+                .init(id: track.globalID.description, moods: ["mood.calm"], confidence: 0.9),
+            ], serverID: track.serverID)
+        }
+        let bridge = MockAgentBridge(activeServerID: "primary")
+        bridge.enabledServerIDs = ["primary", "secondary"]
+        let semantic = ToolCall(name: "recommendation_ground_candidates", arguments: [
+            "candidates": .array([secondary, disabled].map { .object(["title": .string($0.title), "artist": .string($0.artistName)]) }),
+            "preferTags": .array([.string("mood.calm")]), "targetCount": .number(2),
+        ])
+        let tagged = ToolCall(name: "recommend_by_tags", arguments: ["preferTags": .array([.string("mood.calm")])])
+        for call in [semantic, tagged] {
+            let result = await AgentToolkit.executeV2(call, bridge: bridge, catalog: store, serverID: "primary", systemService: nil)
+            if case let .trackCards(cards) = result.payload {
+                #expect(Set(cards.map(\.globalID)) == [secondary.globalID, local.globalID])
+            } else {
+                Issue.record("Expected eligible track cards from \(call.name)")
+            }
+        }
+        let result = await AgentToolkit.executeV2(semantic, bridge: bridge, catalog: store, serverID: "primary", systemService: nil)
+        #expect(result.facts["recommendation.collision.matched"] == "1")
+        #expect(result.facts["recommendation.collision.tag_supplemented"] == "1")
+    }
+
+    @Test("Favorite predicates keep song cards local when favorite disclosure is disabled")
+    func favoritePredicates() async throws {
+        let store = try makeV2Store()
+        let favorite = makeV2Track(serverID: "primary", remoteID: "favorite", title: "MusicSample Favorite")
+        let other = makeV2Track(serverID: "primary", remoteID: "other", title: "MusicSample Other")
+        try await seedV2(store, [favorite, other])
+        try await store.setFavorite(favorite.globalID, value: true)
+        let bridge = MockAgentBridge(activeServerID: "primary")
+        let calls = [
+            ToolCall(name: "library_search", arguments: ["query": .string("MusicSample"), "onlyFavorites": .string("yes")]),
+            ToolCall(name: "library_select_tracks", arguments: ["favoritesOnly": .bool(true)]),
+        ]
+        for call in calls {
+            let result = await AgentToolkit.executeV2(call, bridge: bridge, catalog: store, serverID: "primary", systemService: nil)
+            if case let .trackCards(cards) = result.payload {
+                #expect(cards.map(\.globalID) == [favorite.globalID])
+            } else {
+                Issue.record("Local matching must still be available")
+            }
+            let descriptor = try #require(AgentToolRegistry.descriptor(for: call.name))
+            let permissions = AIPrivacyPermissions()
+            #expect(ToolPrivacyPolicy.missingDisclosureCategories(
+                for: descriptor, payload: result.payload, call: result.call, permissions: permissions
+            ) == [.favoritesAndRatings])
+        }
     }
 }

@@ -321,17 +321,17 @@ class AssistantCoordinator(
             }
             val historySource = _sessions.value.firstOrNull { it.id == targetSession }?.messages.orEmpty()
             val history = AssistantHistoryProjection.modelMessages(historySource.dropLast(1), permissions)
-            val (expectedSideEffect, completingTools) = requestedTools(text)
+            val toolRequest = AssistantToolAuthorization.forRequest(text)
             val loop = AgentToolLoop(provider, host.registry(), privacyPermissions = permissions)
             val result = loop.run(
                 systemPrompt = SYSTEM_PROMPT,
                 userText = text,
                 model = settings.model,
                 history = history,
-                authorizeOperations = if (expectedSideEffect == ToolSideEffect.ReadOnly) emptySet() else writeToolNames,
+                authorizeOperations = toolRequest.operations,
                 reasoning = if (settings.reasoningEnabled) com.auralis.core.ai.AiReasoningConfiguration() else null,
-                expectedSideEffect = expectedSideEffect,
-                completingTools = completingTools,
+                expectedSideEffect = toolRequest.expectedSideEffect,
+                completingTools = toolRequest.completingTools,
                 confirm = { confirmation ->
                     requestConfirm(runId, confirmation.title, confirmation.detail, destructive = true)
                 },
@@ -384,20 +384,6 @@ class AssistantCoordinator(
         "下一首", "播放下一首", "请播放下一首", "next track", "next song" -> "next"
         "上一首", "播放上一首", "请播放上一首", "previous track", "previous song" -> "previous"
         else -> null
-    }
-
-    /** Recognize explicit requests for real tool evidence and simple terminal writes. */
-    private fun requestedTools(text: String): Pair<ToolSideEffect?, Set<String>> {
-        val command = text.lowercase()
-        if (instructionalQuestion.containsMatchIn(command)) return null to emptySet()
-        val groups = writeRequests.filter { it.first.containsMatchIn(command) }
-        if (groups.isNotEmpty()) {
-            val completingTools = if (groups.size == 1 && !compoundRequest.containsMatchIn(command)) {
-                groups.first().second
-            } else emptySet()
-            return ToolSideEffect.Write to completingTools
-        }
-        return if (readRequest.containsMatchIn(command)) ToolSideEffect.ReadOnly to emptySet() else null to emptySet()
     }
 
     private suspend fun createSessionFor(text: String): String {
@@ -680,31 +666,6 @@ class AssistantCoordinator(
     }
 
     companion object {
-        private val instructionalQuestion = Regex("怎么|如何|怎样|是什么|how to|how do|what does")
-        private val compoundRequest = Regex("然后|之后|接着|同时|分别|以及|和|、|另外|并(?:且|播放|解释|说明|推荐|列出|告诉|总结|介绍|查询|展示)|再播|再将|再把|两次|三次|\\band\\b|\\bthen\\b|after that|twice")
-        private val readRequest = Regex(
-            "正在播放什么|我的收藏|当前队列|播放队列|(?:列出|查看|查找|搜索|查询|推荐|有哪些).*(?:歌曲|专辑|歌单|曲库|音乐库|歌手|歌词)|" +
-                "list (?:my )?(?:songs|tracks|playlists)|search (?:my library|for (?:a song|a track))|now playing",
-        )
-        private val writeRequests = listOf(
-            Regex("^(?:请|帮我|给我|please )? *(?:播放(?!队列|列表|状态)|放一首|来一首|play )") to
-                setOf("playTrack", "playAlbum", "playPlaylist"),
-            Regex("暂停播放|继续播放|切到下一首|切到上一首|^pause\\b|^resume\\b") to
-                setOf("pause", "resume", "next", "previous"),
-            Regex("替换.*队列|覆盖.*队列|replace .*queue") to setOf("queue_replace"),
-            Regex("加入.*队列|追加.*队列|add .*to .*queue") to setOf("addToQueue"),
-            Regex("从.*队列移除|remove .*from .*queue") to setOf("queue_remove"),
-            Regex("保存.*队列.*歌单|队列.*存为歌单|save .*queue .*playlist") to setOf("queue_save_as_playlist"),
-            Regex("(?:新建|创建|生成).*歌单|create .*playlist") to setOf("createPlaylist", "recommendation_create_playlist"),
-            Regex("(?:重命名|改名).*歌单|rename .*playlist") to setOf("renamePlaylist"),
-            Regex("(?:删除|删掉).*歌单|delete .*playlist") to setOf("deletePlaylist"),
-            Regex("(?:添加|加入|放进|放到).*歌单|add .*to .*playlist") to setOf("addTracksToPlaylist"),
-            Regex("移除.*歌单|从.*歌单移除|remove .*from .*playlist") to setOf("removeTracksFromPlaylist"),
-            Regex("^(?:请|帮我)? *(?:收藏|取消收藏)|(?:un)?favorite (?:this|the)") to
-                setOf("likeTrack", "unlikeTrack", "favoriteAlbum", "unfavoriteAlbum"),
-            Regex("给.*(?:评分|打分)|设置评分|清除评分|rate (?:this|the)") to setOf("setRating", "clearRating"),
-        )
-
         private val SYSTEM_PROMPT = """
             你是 Auralis（本地音乐库）的 AI 助手，通过工具操作真实的音乐库数据。
             规则：

@@ -117,6 +117,8 @@ public struct AgentToolkit {
         let legacyServerScope = serverID.map { Set([$0]) }
         let enabledServerScope = await bridge.enabledServerIDs ?? legacyServerScope
         let enabledServerIDs = enabledServerScope ?? []
+        let catalogSources = enabledServerIDs.union([LocalCatalogOverlay.localServerID])
+        let orderedCatalogSources = catalogSources.sorted { $0.rawValue < $1.rawValue }
         let allowsMetadata = privacyPermissions.allowsMetadata
         let allowsHistory = privacyPermissions.allowsPlaybackHistory
         let allowsLyrics = privacyPermissions.allowsLyrics
@@ -133,13 +135,13 @@ public struct AgentToolkit {
         switch call.name {
         // MARK: Catalog reads
         case "recommend_by_tags":
-            return try await TagRecommendationTool.execute(call, descriptor: descriptor, catalog: catalog, serverID: serverID)
+            return try await TagRecommendationTool.execute(call, descriptor: descriptor, catalog: catalog, serverIDs: orderedCatalogSources)
         case "recommendation_ground_candidates":
             return try await SemanticCollisionRecommendation.execute(
                 call,
                 descriptor: descriptor,
                 catalog: catalog,
-                serverID: serverID
+                serverIDs: orderedCatalogSources
             )
         case "searchTracks":
             let q = try require(call, "q")
@@ -175,14 +177,14 @@ public struct AgentToolkit {
             return .ok(call, descriptor, "收藏 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "getRecentHistory":
             let limit = (try? intParam(call, "limit")) ?? 50
-            let list = try await catalog.getRecentHistory(serverID: serverID, limit: max(1, limit))
+            let list = try await catalog.getRecentHistory(serverIDs: catalogSources, limit: max(1, limit))
             return .ok(call, descriptor, "最近播放 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "getLeastPlayed", "library_get_least_played":
             let limit = (try? intParam(call, "limit")) ?? 50
-            let list = try await catalog.getLeastPlayed(serverID: serverID, limit: max(1, limit))
+            let list = try await catalog.getLeastPlayed(serverIDs: catalogSources, limit: max(1, limit))
             return .ok(call, descriptor, "最少播放 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "getDownloadedTracks", "library_get_downloaded":
-            let list = try await catalog.getDownloadedTracks(serverID: serverID)
+            let list = try await catalog.getDownloadedTracks().filter { catalogSources.contains($0.globalID.serverID) }
             return .ok(call, descriptor, "已下载 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "getSimilarTracks":
             let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
@@ -420,10 +422,7 @@ public struct AgentToolkit {
             )
         case "library_get_disliked":
             let limit = min(max((try? intParam(call, "limit")) ?? 50, 1), 200)
-            guard let serverID else {
-                return .fail(call, descriptor, "未连接服务器")
-            }
-            let tracks = try await catalog.dislikedTracks(serverID: serverID, limit: limit)
+            let tracks = try await catalog.dislikedTracks(serverIDs: catalogSources, limit: limit)
             guard !tracks.isEmpty else {
                 return .ok(call, descriptor, "没有标记不喜欢的歌曲", .text("当前没有歌曲被标记为不喜欢。"))
             }
@@ -515,7 +514,7 @@ public struct AgentToolkit {
             // aggregation keys are Global IDs, so same-named artists or
             // albums remain distinct entities instead of being merged by
             // display text.
-            let index = try await catalog.makeCatalogIndex(serverID: serverID)
+            let index = try await catalog.makeCatalogIndex(serverIDs: catalogSources)
             let favoriteText = allowsFavoritesAndRatings
                 ? "、\(try await catalog.unifiedFavorites(enabledServerIDs: enabledServerIDs).count) 首收藏"
                 : ""
@@ -523,29 +522,31 @@ public struct AgentToolkit {
                        .text("\(index.songCount) 首歌曲 · \(index.artistCount) 位艺术家 · \(index.albumCount) 张专辑\(favoriteText)"))
         case "library_get_artists":
             let limit = min(max((try? intParam(call, "limit")) ?? 100, 1), 500)
-            let artists = try await catalog.allArtists(serverID: serverID, limit: limit)
+            let artists = try await catalog.allArtists(serverID: nil)
+                .filter { catalogSources.contains($0.serverID) }
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             guard !artists.isEmpty else {
                 return .ok(call, descriptor, "艺术家 0 位", .text("当前资料库没有艺术家"))
             }
-            let cards = artists.map {
+            let cards = artists.prefix(limit).map {
                 ArtistCard(
                     globalID: GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue),
                     name: $0.name,
                     albumCount: $0.albumCount
                 )
             }
-            return .ok(call, descriptor, "艺术家 \(artists.count) 位", .artistCards(cards))
+            return .ok(call, descriptor, "艺术家 \(cards.count) 位", .artistCards(cards))
         case "library_get_albums":
             let limit = min(max((try? intParam(call, "limit")) ?? 100, 1), 500)
-            let albums = try await catalog.allAlbums(serverID: serverID, limit: limit)
+            let albums = try await catalog.allAlbums(serverID: nil)
+                .filter { catalogSources.contains($0.serverID) }
                 .sorted {
                     let titleOrder = $0.title.localizedCaseInsensitiveCompare($1.title)
                     return titleOrder == .orderedSame
                         ? $0.artistName.localizedCaseInsensitiveCompare($1.artistName) == .orderedAscending
                         : titleOrder == .orderedAscending
                 }
-            let cards = albums.map {
+            let cards = albums.prefix(limit).map {
                 AlbumCard(
                     globalID: GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue),
                     title: $0.title,
@@ -555,7 +556,7 @@ public struct AgentToolkit {
             if cards.isEmpty {
                 return .ok(call, descriptor, "专辑 0 张", .text("当前资料库没有专辑"))
             }
-            return .ok(call, descriptor, "专辑 \(albums.count) 张", .albumCards(cards))
+            return .ok(call, descriptor, "专辑 \(cards.count) 张", .albumCards(cards))
         case "library_search":
             let query = try require(call, "query")
             let limit = (try? intParam(call, "limit")) ?? 30
@@ -563,7 +564,7 @@ public struct AgentToolkit {
             let onlyFavorites = (try? boolParam(call, "onlyFavorites")) ?? false
             let onlyOffline = (try? boolParam(call, "onlyOffline")) ?? false
             let safeLimit = min(max(limit, 1), 100)
-            var tracks = try await catalog.searchTracks(query: query, serverID: serverID)
+            var tracks = try await catalog.unifiedSearchTracks(query: query, enabledServerIDs: enabledServerIDs)
             if onlyFavorites { tracks = tracks.filter(\.isFavorite) }
             if onlyOffline { tracks = tracks.filter(\.isDownloaded) }
             if kind == "song" || kind == "all" {
@@ -579,13 +580,13 @@ public struct AgentToolkit {
                 }
             }
             if kind == "album" || kind == "all" {
-                let albums = try await catalog.searchAlbums(query: query, serverID: serverID)
+                let albums = try await catalog.unifiedSearchAlbums(query: query, enabledServerIDs: enabledServerIDs)
                 if !albums.isEmpty {
                     return .ok(call, descriptor, "专辑 \(albums.count) 张", .albumCards(albums.prefix(safeLimit).map { AlbumCard(globalID: $0.globalID, title: $0.title, artistName: $0.artistName) }))
                 }
             }
             if kind == "artist" || kind == "all" {
-                let artists = try await catalog.searchArtists(query: query, serverID: serverID)
+                let artists = try await catalog.unifiedSearchArtists(query: query, enabledServerIDs: enabledServerIDs)
                 if !artists.isEmpty {
                     return .ok(call, descriptor, "艺术家 \(artists.count) 位", .artistCards(artists.prefix(safeLimit).map {
                         ArtistCard(globalID: $0.globalID, name: $0.name, albumCount: $0.albumCount)
@@ -612,7 +613,7 @@ public struct AgentToolkit {
             let kind = (try? require(call, "kind"))?.lowercased() ?? "all"
             let limit = min(max((try? intParam(call, "limit")) ?? 5, 1), 20)
             if kind == "song" || kind == "track" || kind == "all" {
-                let summaries = try await catalog.searchTracks(query: query, serverID: serverID)
+                let summaries = try await catalog.unifiedSearchTracks(query: query, enabledServerIDs: enabledServerIDs)
                 var tracks: [Track] = []
                 for summary in summaries.prefix(limit) {
                     if let track = try await catalog.getTrack(summary.globalID) {
@@ -624,13 +625,13 @@ public struct AgentToolkit {
                 }
             }
             if kind == "album" || kind == "all" {
-                let albums = try await catalog.searchAlbums(query: query, serverID: serverID)
+                let albums = try await catalog.unifiedSearchAlbums(query: query, enabledServerIDs: enabledServerIDs)
                 if !albums.isEmpty {
                     return .ok(call, descriptor, "解析到专辑 \(min(albums.count, limit)) 张", .albumCards(albums.prefix(limit).map { AlbumCard(globalID: $0.globalID, title: $0.title, artistName: $0.artistName) }))
                 }
             }
             if kind == "artist" || kind == "all" {
-                let artists = try await catalog.searchArtists(query: query, serverID: serverID)
+                let artists = try await catalog.unifiedSearchArtists(query: query, enabledServerIDs: enabledServerIDs)
                 if !artists.isEmpty {
                     return .ok(call, descriptor, "解析到艺术家 \(min(artists.count, limit)) 位", .artistCards(artists.prefix(limit).map {
                         ArtistCard(globalID: $0.globalID, name: $0.name, albumCount: $0.albumCount)
@@ -724,10 +725,10 @@ public struct AgentToolkit {
             // 热度代理只读取当前获准的个人维度。关闭历史时不查询播放统计，
             // 也不让最近播放影响过滤、排序或候选集合。
             let popularity = allowsHistory
-                ? (try? await catalog.popularityScores(serverID: serverID)) ?? [:]
+                ? (try? await catalog.popularityScores().filter { catalogSources.contains($0.key.serverID) }) ?? [:]
                 : [:]
             let recentIDs = allowsHistory
-                ? (try? await catalog.getRecentHistory(serverID: serverID, limit: 500))?.map(\.globalID) ?? []
+                ? (try? await catalog.getRecentHistory(serverIDs: catalogSources, limit: 500))?.map(\.globalID) ?? []
                 : []
             let recentRank = Dictionary(uniqueKeysWithValues: recentIDs.enumerated().map { ($0.element, $0.offset) })
 
@@ -742,7 +743,7 @@ public struct AgentToolkit {
             // Hard Exclusion：只有获准发送收藏/评分时，自动选歌才应用“不喜欢”
             // 过滤。关闭该权限时，私人状态不能通过候选集合间接影响模型。
             if allowsFavoritesAndRatings {
-                tracks = await excludingDisliked(tracks, catalog: catalog, serverID: serverID)
+                tracks = await excludingDisliked(tracks, catalog: catalog)
             }
 
             // No personal permission means this score is constant; the
@@ -814,7 +815,7 @@ public struct AgentToolkit {
         case "library_get_song":
             let gid = try await requireTrackID(call, "trackID", catalog: catalog, serverScope: enabledServerScope)
             guard let track = try await catalog.getTrack(gid) else { return .fail(call, descriptor, "单曲不存在") }
-            let downloaded = (try? await catalog.getDownloadedTracks(serverID: serverID).contains { $0.globalID == gid }) ?? false
+            let downloaded = (try? await catalog.getDownloadedTracks(serverID: gid.serverID).contains { $0.globalID == gid }) ?? false
             return .ok(call, descriptor, track.title, .text(Self.songDetailLine(
                 track,
                 downloaded: downloaded,
@@ -953,16 +954,16 @@ public struct AgentToolkit {
             )
         case "library_get_recently_played":
             let limit = (try? intParam(call, "limit")) ?? 20
-            let list = try await catalog.getRecentHistory(serverID: serverID, limit: min(max(limit, 1), 100))
+            let list = try await catalog.getRecentHistory(serverIDs: catalogSources, limit: min(max(limit, 1), 100))
             return .ok(call, descriptor, "最近播放 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "library_get_starred":
             let list = try await catalog.unifiedFavorites(enabledServerIDs: enabledServerIDs)
             return .ok(call, descriptor, "收藏 \(list.count) 首", .trackCards(list.map(TrackCard.from)))
         case "library_get_random_songs":
             let limit = (try? intParam(call, "limit")) ?? 10
-            let summaries = try await catalog.allTrackSummaries(serverID: serverID)
+            let summaries = try await catalog.allTrackSummaries().filter { catalogSources.contains($0.globalID.serverID) }
             let all = allowsFavoritesAndRatings
-                ? await excludingDislikedSummaries(summaries, catalog: catalog, serverID: serverID)
+                ? await excludingDislikedSummaries(summaries, catalog: catalog)
                 : summaries
             let sample = Array(all.shuffled().prefix(min(max(limit, 1), 50)))
             return .ok(call, descriptor, "随机 \(sample.count) 首", .trackCards(sample.map(TrackCard.from)))
@@ -1006,7 +1007,7 @@ public struct AgentToolkit {
         case "library_get_catalog_index":
             // 曲库分类索引：让模型快速了解曲库构成（歌手/专辑/流派/语言/年代），只含元数据。
             let category = (try? require(call, "category"))?.lowercased() ?? "overview"
-            let index = try await catalog.makeCatalogIndex(serverID: serverID)
+            let index = try await catalog.makeCatalogIndex(serverIDs: catalogSources)
             let text: String
             switch category {
             case "artists":
@@ -1035,7 +1036,7 @@ public struct AgentToolkit {
             let value = call.optionalString("value")
             let limit = (try? intParam(call, "limit")) ?? 100
             let lines = try await catalog.catalogTracks(
-                serverID: serverID, category: category, value: value, limit: limit
+                serverIDs: catalogSources, category: category, value: value, limit: limit
             )
             guard !lines.isEmpty else {
                 return .fail(call, descriptor, "该分类下没有歌曲（category=\(category)\(value.map { ", value=\($0)" } ?? "")）")
@@ -1056,7 +1057,7 @@ public struct AgentToolkit {
 
         case "library_find_duplicates":
             let limit = min(max((try? intParam(call, "limit")) ?? 10, 1), 50)
-            let all = try await catalog.allTrackSummaries(serverID: serverID)
+            let all = try await catalog.allTrackSummaries().filter { catalogSources.contains($0.globalID.serverID) }
             var groups: [String: [CatalogTrackSummary]] = [:]
             for summary in all {
                 let key = "\(summary.artistName.localizedLowercase)|\(summary.title.localizedLowercase)"
@@ -1097,7 +1098,7 @@ public struct AgentToolkit {
         case "library_find_unplayable":
             let limit = min(max((try? intParam(call, "limit")) ?? 10, 1), 50)
             let tracks = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
-            let downloaded = Set(try await catalog.getDownloadedTracks(serverID: serverID).map(\.globalID))
+            let downloaded = Set(try await catalog.getDownloadedTracks().filter { catalogSources.contains($0.globalID.serverID) }.map(\.globalID))
             // streamURL == nil 只表示“本地尚未缓存播放地址”，不代表不可播放：
             // App 播放时会向服务器刷新 / 在线流播。这里明确区分，不用“危险歌曲”误导用户。
             let missing = tracks.filter {
@@ -1113,10 +1114,10 @@ public struct AgentToolkit {
             let limit = min(max((try? intParam(call, "limit")) ?? 20, 1), 100)
             let all = try await catalog.unifiedTracks(enabledServerIDs: enabledServerIDs)
             let recent = allowsHistory
-                ? Set(try await catalog.getRecentHistory(serverID: serverID, limit: 50).map(\.globalID))
+                ? Set(try await catalog.getRecentHistory(serverIDs: catalogSources, limit: 50).map(\.globalID))
                 : []
             let base = allowsFavoritesAndRatings
-                ? await excludingDisliked(all, catalog: catalog, serverID: serverID)
+                ? await excludingDisliked(all, catalog: catalog)
                 : all
             let candidates = TrackQuality.deduplicatedPreferringQuality(base.filter {
                 !allowsHistory || !recent.contains(GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue))
@@ -1696,11 +1697,10 @@ public struct AgentToolkit {
     /// Hard Exclusion 辅助：从自动推荐候选里移除“不喜欢”的歌曲。
     private static func excludingDisliked(
         _ tracks: [Track],
-        catalog: LocalCatalogStore,
-        serverID: ServerID?
+        catalog: LocalCatalogStore
     ) async -> [Track] {
-        guard let serverID, !tracks.isEmpty else { return tracks }
-        let disliked = (try? await catalog.dislikedTrackIDs(serverID: serverID)) ?? []
+        guard !tracks.isEmpty else { return tracks }
+        let disliked = (try? await catalog.dislikedTrackIDs()) ?? []
         guard !disliked.isEmpty else { return tracks }
         return tracks.filter {
             !disliked.contains(GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue))
@@ -1709,11 +1709,10 @@ public struct AgentToolkit {
 
     private static func excludingDislikedSummaries(
         _ summaries: [CatalogTrackSummary],
-        catalog: LocalCatalogStore,
-        serverID: ServerID?
+        catalog: LocalCatalogStore
     ) async -> [CatalogTrackSummary] {
-        guard let serverID, !summaries.isEmpty else { return summaries }
-        let disliked = (try? await catalog.dislikedTrackIDs(serverID: serverID)) ?? []
+        guard !summaries.isEmpty else { return summaries }
+        let disliked = (try? await catalog.dislikedTrackIDs()) ?? []
         guard !disliked.isEmpty else { return summaries }
         return summaries.filter { !disliked.contains($0.globalID) }
     }
