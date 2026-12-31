@@ -97,7 +97,7 @@ func foregroundCooldownSkipsProbe() async throws {
     let calls = await connector.callCounts()
     #expect(calls.probe == 0)
     #expect(calls.synchronizer == 0)
-    #expect(coordinator.phase == .upToDate(tracks: 1))
+    #expect(coordinator.phase(for: "cooldown") == .upToDate(tracks: 1))
 }
 
 @Test("After cooldown, an unchanged fingerprint with recent validation skips traversal")
@@ -116,7 +116,7 @@ func equalCountProbeSkipsCatalogSync() async throws {
     let calls = await connector.callCounts()
     #expect(calls.probe == 1)
     #expect(calls.synchronizer == 0)
-    #expect(coordinator.phase == .upToDate(tracks: 1))
+    #expect(coordinator.phase(for: "cooldown") == .upToDate(tracks: 1))
 }
 
 @Test("Equal song count alone never proves the catalog is unchanged")
@@ -168,4 +168,86 @@ func staleWeakFingerprintTriggersValidation() async throws {
     let calls = await connector.callCounts()
     #expect(calls.probe == 1)
     #expect(calls.synchronizer == 1)
+}
+
+private struct ScopedSyncConnector: ServerConnecting {
+    let trackCounts: [ServerID: Int]
+
+    func connect(_ input: ServerConnectionInput) async throws -> ServerConnectionResult {
+        throw ServerConnectionError.unsupportedResponse
+    }
+
+    func makeSynchronizer(serverID: ServerID, store: LocalCatalogStore) async -> LibrarySynchronizer? {
+        guard let trackCount = trackCounts[serverID] else { return nil }
+        return LibrarySynchronizer(source: ScopedSyncSource(trackCount: trackCount), store: store)
+    }
+}
+
+private struct ScopedSyncSource: LibrarySyncSource {
+    let trackCount: Int
+
+    func artistsPage(serverID: ServerID, request: LibraryPageRequest) async throws -> LibraryPage<Artist> {
+        LibraryPage(items: [])
+    }
+
+    func albumsPage(serverID: ServerID, request: LibraryPageRequest) async throws -> LibraryPage<Album> {
+        LibraryPage(items: [])
+    }
+
+    func tracksPage(serverID: ServerID, request: LibraryPageRequest) async throws -> LibraryPage<Track> {
+        LibraryPage(items: (0..<trackCount).map { index in
+            Track(
+                id: TrackID(rawValue: "track-\(index)"), serverID: serverID, albumID: "album", artistID: "artist",
+                title: "Song \(index)", artistName: "Artist", albumTitle: "Album", duration: 120
+            )
+        })
+    }
+}
+
+@Test("Queued synchronizations retain their own song counts, completion and failure", .timeLimit(.minutes(1)))
+@MainActor
+func multiServerSyncReportsStayWithTheirSource() async throws {
+    let nas: ServerID = "nas"
+    let cloud: ServerID = "cloud"
+    let unavailable: ServerID = "unavailable"
+    let connector = ScopedSyncConnector(trackCounts: [nas: 65, cloud: 10])
+    let store = try LocalCatalogStore(url: URL(string: "file::memory:")!)
+    let coordinator = CatalogCoordinator(connector: connector, store: store)
+    for id in [nas, cloud, unavailable] {
+        try await store.upsertServer(ServerAccount(id: id, displayName: id.rawValue))
+    }
+
+    let (completions, events) = AsyncStream<ServerID>.makeStream()
+    defer { events.finish() }
+    coordinator.onSyncCompleted = { id, _ in events.yield(id) }
+
+    coordinator.manualRefresh(serverID: nas)
+    coordinator.manualRefresh(serverID: cloud)
+
+    #expect(coordinator.syncingServerID == nas)
+    #expect(coordinator.phase(for: cloud) == .queued)
+
+    var received = completions.makeAsyncIterator()
+    #expect(await received.next() == nas)
+    #expect(await received.next() == cloud)
+
+    guard case .succeeded(tracks: 65, at: _) = coordinator.phase(for: nas),
+          case .succeeded(tracks: 10, at: _) = coordinator.phase(for: cloud) else {
+        Issue.record("One server's completion replaced another server's result")
+        return
+    }
+    #expect(coordinator.statuses.first { $0.serverID == nas }?.lastProcessedCount == 65)
+    #expect(coordinator.statuses.first { $0.serverID == cloud }?.lastProcessedCount == 10)
+    #expect(try await store.trackCount(serverID: nas) == 65)
+    #expect(try await store.trackCount(serverID: cloud) == 10)
+
+    let nasPhase = coordinator.phase(for: nas)
+    let cloudPhase = coordinator.phase(for: cloud)
+    await coordinator.backgroundRefresh(serverID: unavailable)
+    guard case .failed = coordinator.phase(for: unavailable) else {
+        Issue.record("The unavailable server did not retain its failure")
+        return
+    }
+    #expect(coordinator.phase(for: nas) == nasPhase)
+    #expect(coordinator.phase(for: cloud) == cloudPhase)
 }

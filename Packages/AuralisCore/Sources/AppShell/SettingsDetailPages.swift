@@ -793,9 +793,8 @@ struct ServerSettingsPage: View {
             LabeledContent(String(localized: "状态", bundle: .module), value: String(localized: "未连接", bundle: .module))
         case let .connecting(stage):
             HStack { ProgressView(); Text(stage.title) }
-        case let .connected(account, _, _, trackCount):
+        case let .connected(account, _, _, _):
             LabeledContent(String(localized: "资料库", bundle: .module), value: account.displayName)
-            LabeledContent(String(localized: "已同步", bundle: .module), value: String(localized: "\(trackCount) 首歌曲", bundle: .module))
         case let .failed(message):
             Label(String(localized: "连接失败", bundle: .module), systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(theme.colorTokens.error.color)

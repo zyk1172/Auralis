@@ -140,18 +140,12 @@ public final class AuralisSystemToolService: AgentSystemService {
     }
 
     public func syncStatus() async -> AgentSyncStatus {
-        await model.catalogCoordinator.refreshStatuses()
         guard let serverID = model.catalog.activeServerID else {
             return AgentSyncStatus(isRunning: false, isStale: true)
         }
         let status = await model.catalogCoordinator.store.syncStatus(for: serverID)
-        let isRunning: Bool
-        switch model.catalogCoordinator.phase {
-        case .running: isRunning = true
-        default: isRunning = false
-        }
         return AgentSyncStatus(
-            isRunning: isRunning,
+            isRunning: model.catalogCoordinator.syncingServerID == serverID,
             mode: status.mode?.rawValue,
             lastCompletedAt: status.lastCompletedAt,
             lastProcessedCount: status.lastProcessedCount,

@@ -9,12 +9,23 @@ import ThemeEngine
 
 // MARK: - 本地目录同步
 
-/// 设置页里的「本地音乐目录」区块：展示同步进度、过期提示，支持刷新 / 取消 / 重试 / 全量重建。
 struct CatalogSyncSection: View {
     @ObservedObject var model: AuralisAppModel
     let theme: BuiltInTheme
+
+    var body: some View {
+        Section(String(localized: "本地音乐目录", bundle: .module)) {
+            CatalogSyncContent(model: model, theme: theme)
+        }
+    }
+}
+
+/// Displays progress, stored history and actions using the same server identity.
+struct CatalogSyncContent: View {
+    @ObservedObject var model: AuralisAppModel
+    let theme: BuiltInTheme
     @ObservedObject private var coordinator: CatalogCoordinator
-    @State private var isRebuilding = false
+    @State private var serverToRebuild: ServerAccount?
 
     init(model: AuralisAppModel, theme: BuiltInTheme) {
         self.model = model
@@ -23,77 +34,103 @@ struct CatalogSyncSection: View {
     }
 
     var body: some View {
-        Section(String(localized: "本地音乐目录", bundle: .module)) {
-            phaseRow
-            if let status = currentStatus {
-                LabeledContent(
-                    String(localized: "上次同步", bundle: .module),
-                    value: status.lastCompletedAt.map { $0.formatted(date: .abbreviated, time: .shortened) }
-                        ?? String(localized: "从未同步", bundle: .module)
-                )
-                if status.isStale {
-                    Label(String(localized: "目录可能已过期，建议刷新", bundle: .module), systemImage: "clock.badge.exclamationmark")
-                        .font(.caption)
-                        .foregroundStyle(theme.colorTokens.warning.color)
-                }
-                LabeledContent(
-                    String(localized: "上次处理", bundle: .module),
-                    value: String(localized: "\(status.lastProcessedCount) 条记录", bundle: .module)
-                )
-            }
+        let accounts = model.catalog.enabledAccounts
+        let trackCounts = model.catalog.tracks.reduce(into: [ServerID: Int]()) { counts, track in
+            counts[track.serverID, default: 0] += 1
+        }
 
-            HStack {
-                if isSyncing {
-                    Button(String(localized: "取消同步", bundle: .module)) { coordinator.cancelSync() }
-                        .buttonStyle(HapticBorderedButtonStyle())
-                } else {
-                    Button(String(localized: "立即刷新", bundle: .module)) { model.requestManualLibrarySync() }
-                        .buttonStyle(HapticBorderedButtonStyle())
-                    Button(String(localized: "完全重建", bundle: .module)) { isRebuilding = true }
-                        .buttonStyle(HapticDestructiveButtonStyle())
-                    if case .failed = coordinator.phase {
-                        Button(String(localized: "重试", bundle: .module)) { withServerID { coordinator.retry(serverID: $0) } }
-                            .buttonStyle(HapticBorderedButtonStyle())
-                    }
-                }
+        Group {
+            ForEach(accounts) { server in
+                serverRow(server, trackCount: trackCounts[server.id, default: 0])
             }
-            .disabled(!model.catalog.isConnected)
+            if accounts.isEmpty {
+                Text(String(localized: "未连接服务器", bundle: .module))
+            } else if coordinator.syncingServerID != nil {
+                Button(String(localized: "取消同步", bundle: .module)) { coordinator.cancelSync() }
+                    .buttonStyle(HapticBorderedButtonStyle())
+            } else {
+                Button(accounts.count == 1
+                       ? String(localized: "立即刷新", bundle: .module)
+                       : String(localized: "刷新全部服务器", bundle: .module)) {
+                    model.requestManualLibrarySync()
+                }
+                .buttonStyle(HapticBorderedButtonStyle())
+            }
 
             Text(String(localized: "目录保存在本机 SQLite（含全文检索索引），按服务器隔离。助手只查询你需要的结果，绝不会把整个曲库发给大模型。", bundle: .module))
                 .font(.caption)
                 .foregroundStyle(theme.colorTokens.secondaryText.color)
         }
-        .task { await coordinator.refreshStatuses() }
-        .alert(String(localized: "完全重建目录？", bundle: .module), isPresented: $isRebuilding) {
+        .task(id: model.catalog.enabledServerIDs) { await coordinator.refreshStatuses() }
+        .alert(String(localized: "完全重建目录？", bundle: .module), isPresented: Binding(
+            get: { serverToRebuild != nil },
+            set: { if !$0 { serverToRebuild = nil } }
+        ), presenting: serverToRebuild) { server in
             Button(String(localized: "重建", bundle: .module), role: .destructive) {
-                withServerID { coordinator.fullRebuild(serverID: $0) }
+                guard model.catalog.isServerEnabled(server.id) else { return }
+                coordinator.fullRebuild(serverID: server.id)
             }
             Button(String(localized: "取消", bundle: .module), role: .cancel) {}
-        } message: {
-            Text(String(localized: "将清空本机目录并从服务器重新拉取全部数据，耗时较长。服务器数据不受影响。", bundle: .module))
+        } message: { server in
+            Text(String(localized: "将从「\(server.displayName)」重新拉取完整目录，完成后替换该服务器的本机目录。", bundle: .module))
         }
     }
 
-    private var currentStatus: CatalogSyncStatus? {
-        guard let serverID = model.catalog.activeServerID else { return nil }
-        return coordinator.statuses.first { $0.serverID == serverID }
-    }
+    private func serverRow(_ server: ServerAccount, trackCount: Int) -> some View {
+        let phase = coordinator.phase(for: server.id)
+        let status = coordinator.statuses.first { $0.serverID == server.id }
+        return VStack(alignment: .leading, spacing: AuralisSpacing.small) {
+            LabeledContent {
+                Text(L10n.songs(trackCount))
+                    .monospacedDigit()
+            } label: {
+                Text(server.displayName).font(.headline)
+            }
 
-    private var isSyncing: Bool {
-        if case .running = coordinator.phase { return true }
-        return false
+            phaseRow(phase)
+            if let lastCompletedAt = status?.lastCompletedAt {
+                LabeledContent(
+                    String(localized: "上次同步", bundle: .module),
+                    value: lastCompletedAt.formatted(date: .abbreviated, time: .shortened)
+                )
+                .font(.caption)
+            } else if phase == .idle {
+                Text(String(localized: "从未同步", bundle: .module)).font(.caption)
+            }
+
+            if status?.isStale == true && status?.lastCompletedAt != nil {
+                Label(String(localized: "目录可能已过期，建议刷新", bundle: .module), systemImage: "clock.badge.exclamationmark")
+                    .font(.caption)
+                    .foregroundStyle(theme.colorTokens.warning.color)
+            }
+
+            switch phase {
+            case .queued, .running:
+                EmptyView()
+            default:
+                HStack {
+                    if case .failed = phase {
+                        Button(String(localized: "重试", bundle: .module)) {
+                            coordinator.retry(serverID: server.id)
+                        }
+                        .buttonStyle(HapticBorderedButtonStyle())
+                    }
+                    Button(String(localized: "完全重建", bundle: .module)) { serverToRebuild = server }
+                        .buttonStyle(HapticDestructiveButtonStyle())
+                }
+            }
+        }
+        .padding(.vertical, AuralisSpacing.xSmall)
     }
 
     @ViewBuilder
-    private var phaseRow: some View {
-        switch coordinator.phase {
+    private func phaseRow(_ phase: CatalogCoordinator.SyncPhase) -> some View {
+        switch phase {
         case .idle:
-            LabeledContent(
-                String(localized: "状态", bundle: .module),
-                value: model.catalog.isConnected
-                    ? String(localized: "空闲", bundle: .module)
-                    : String(localized: "未连接服务器", bundle: .module)
-            )
+            EmptyView()
+        case .queued:
+            Label(String(localized: "等待同步", bundle: .module), systemImage: "clock")
+                .foregroundStyle(theme.colorTokens.secondaryText.color)
         case let .running(stage, processed):
             HStack {
                 ProgressView().controlSize(.small)
@@ -103,17 +140,11 @@ struct CatalogSyncSection: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(theme.colorTokens.secondaryText.color)
             }
-        case let .succeeded(tracks, at):
-            Label(
-                String(localized: "同步完成 · \(tracks) 首 · \(at.formatted(date: .omitted, time: .shortened))", bundle: .module),
-                systemImage: "checkmark.circle.fill"
-            )
-            .foregroundStyle(theme.colorTokens.success.color)
-        case let .upToDate(tracks):
-            Label(
-                String(localized: "目录已是最新 · \(tracks) 首（已用本地缓存，无需拉取）", bundle: .module),
-                systemImage: "checkmark.circle"
-            )
+        case .succeeded:
+            Label(String(localized: "同步完成", bundle: .module), systemImage: "checkmark.circle.fill")
+                .foregroundStyle(theme.colorTokens.success.color)
+        case .upToDate:
+            Label(String(localized: "目录已是最新", bundle: .module), systemImage: "checkmark.circle")
                 .foregroundStyle(theme.colorTokens.success.color)
         case let .failed(message):
             VStack(alignment: .leading, spacing: 2) {
@@ -127,11 +158,6 @@ struct CatalogSyncSection: View {
             Label(String(localized: "已取消同步", bundle: .module), systemImage: "xmark.circle")
                 .foregroundStyle(theme.colorTokens.secondaryText.color)
         }
-    }
-
-    private func withServerID(_ action: (ServerID) -> Void) {
-        guard let serverID = model.catalog.activeServerID else { return }
-        action(serverID)
     }
 }
 
