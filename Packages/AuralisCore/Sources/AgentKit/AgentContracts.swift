@@ -114,8 +114,8 @@ public struct ToolCall: Codable, Sendable {
         case let .bool(value): return value
         case let .string(value):
             switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            case "true", "1": return true
-            case "false", "0": return false
+            case "true", "1", "yes", "on": return true
+            case "false", "0", "no", "off": return false
             default: throw ToolArgumentError.invalid(key, expected: "boolean")
             }
         default: throw ToolArgumentError.invalid(key, expected: "boolean")
@@ -253,6 +253,7 @@ public struct ToolResult: Sendable {
     /// without parsing user-facing prose.
     public let failure: ToolFailureEnvelope?
     public let mutationReceipt: AgentMutationResult.State?
+    public let disclosureCategories: Set<AIPrivacyCategory>
 
     public init(
         call: ToolCall,
@@ -266,7 +267,8 @@ public struct ToolResult: Sendable {
         hasIndeterminateSideEffect: Bool = false,
         trustLevel: AIContentTrustLevel = .trustedTool,
         failure: ToolFailureEnvelope? = nil,
-        mutationReceipt: AgentMutationResult.State? = nil
+        mutationReceipt: AgentMutationResult.State? = nil,
+        disclosureCategories: Set<AIPrivacyCategory> = []
     ) {
         self.call = call
         self.permission = permission
@@ -280,6 +282,7 @@ public struct ToolResult: Sendable {
         self.trustLevel = trustLevel
         self.failure = failure
         self.mutationReceipt = mutationReceipt
+        self.disclosureCategories = disclosureCategories
     }
 }
 

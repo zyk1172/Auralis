@@ -196,8 +196,8 @@ private final class PermissiveSystemService: AgentSystemService, @unchecked Send
     // AgentMediaService
     func audioRoute() async -> AgentAudioRoute { AgentAudioRoute(outputName: "耳机", outputType: "headphones") }
     func storageStatus() async -> AgentStorageStatus { AgentStorageStatus(offlineAudioBytes: 0, offlineAudioCount: 0, freeBytes: 1_000_000_000) }
-    func lyrics(for trackID: TrackID) async -> AgentLyricsResult { AgentLyricsResult(hasLyrics: true, isSynced: false, lineCount: 1) }
-    func downloadOffline(trackID: TrackID) async -> Bool { true }
+    func lyrics(for globalID: GlobalID) async -> AgentLyricsResult { AgentLyricsResult(hasLyrics: true, isSynced: false, lineCount: 1) }
+    func downloadOffline(globalID: GlobalID) async -> Bool { true }
     func cacheStatus() async -> AgentCacheStatus { AgentCacheStatus(offlineAudioBytes: 0, offlineAudioCount: 0) }
     // AgentLibraryInsightsService
     func recentlyAdded(days: Int, limit: Int) async -> [TrackCard] { [] }

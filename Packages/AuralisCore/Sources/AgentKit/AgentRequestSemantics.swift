@@ -99,7 +99,11 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
         // compile into a second command. Safety guards (instructional/explanatory)
         // always read the raw utterance because masking can consume phrases such
         // as “怎么操作” that appear after a space-separated entity slot.
-        var value = rawValue
+        // Omit explicit negative clauses from operation inference.
+        var value = rawValue.replacingOccurrences(
+            of: #"(^|[，,。；;]|但是?|然后|并且|\band\s+)\s*(?:(?:请你|请|希望|务必|一定|麻烦|帮我)\s*)*(?:不要|别|不必|do not\b|don't\b)[^，,。；;]*"#,
+            with: "$1", options: .regularExpression
+        )
         if Self.hasPlaylistActionSignal(value) {
             value = Self.maskPlaylistEntities(for: value)
         }
@@ -152,7 +156,9 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
             || (has(["整点"]) && has(["听听"]))
         // 弱播放提示：仅用于音乐上下文判定与 Tool Broker 宽松召回，不产生任何授权。
         let weakPlaybackHint = has(["来点", "想听", "适合", "听听", "来几首"])
-        let explicitPlaybackAction = strongPlaybackAction || weakPlaybackHint
+        let playbackTimerMutation = has(["睡眠定时", "定时停止", "定时暂停", "sleep timer"])
+            && has(["设置", "取消", "启动", "关闭", "set", "cancel", "turn off"])
+        let explicitPlaybackAction = strongPlaybackAction || weakPlaybackHint || playbackTimerMutation
 
         // 队列操作采用「domain target + action」结构化判定（P1-1）：
         // 裸动词“换成/换为/替换成”不得独立产生 queue 授权
@@ -173,12 +179,17 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
         let explicitQueueReplace = (queueTargetPresent && (queueReplaceVerb || queueSwapWithTarget))
             || (trackCollectionTarget && queueReplaceVerb && has(["队列", "queue"]))
             || has(["queue_replace", "replace queue", "替换队列", "替换当前队列", "替换到队列", "覆盖当前队列"])
+        let playlistTargetPresent = has(["歌单", "playlist", "播放列表"])
         let explicitPlaylistAction = has([
             "创建歌单", "新建歌单", "加入歌单", "加到歌单", "添加到歌单", "放到歌单", "放进歌单", "放入歌单", "收进歌单", "删除歌单",
             "重命名歌单", "改名歌单", "移除歌单歌曲", "调整歌单顺序", "复制歌单", "合并歌单",
             "保存当前队列为歌单", "保存队列为歌单", "把当前队列保存为歌单", "存为歌单", "保存成歌单", "保存队列", "save queue",
             "playlist_create", "playlist_add", "playlist_delete", "playlist_rename",
-        ]) || (has(["歌单", "playlist", "播放列表"]) && has(["创建", "新建", "建一个", "建", "加入", "加到", "添加", "放到", "放进", "放入", "收进", "删除", "删掉", "重命名", "改名", "移除", "调整", "复制", "合并", "保存", "存为", "存成"]))
+        ]) || (playlistTargetPresent && has([
+            "创建", "新建", "建一个", "建", "加入", "加到", "添加", "放到", "放进", "放入", "收进",
+            "删除", "删掉", "重命名", "改名", "移除", "调整", "复制", "合并", "保存", "存为", "存成",
+            "create", "add", "delete", "rename", "remove", "reorder", "duplicate", "merge",
+        ]))
 
         let musicAnnotationTarget = has([
             "这首歌", "歌曲", "音乐", "专辑", "歌手", "艺人", "艺术家", "当前播放", "current track", "track", "song", "album", "artist",
@@ -281,7 +292,7 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
         ])
         let serverEntity = has(["navidrome", "opensubsonic", "音乐服务器", "服务器", "当前服务器", "server"])
         let serverMutation = has([
-            "曲库同步", "同步音乐库", "切换服务器", "添加服务器", "删除服务器", "连接服务器", "server_sync_start", "server_switch", "server_remove",
+            "曲库同步", "同步曲库", "同步音乐库", "切换服务器", "添加服务器", "删除服务器", "连接服务器", "server_sync_start", "server_switch", "server_remove",
         ]) || (serverEntity && has(["同步", "sync", "连接", "切换", "添加", "删除"]))
         let serverContext = serverEntity
         let downloadContext = has([
@@ -395,8 +406,9 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
         // 裸“换成/换为/替换成”不再授权任何 mutation。
         // instructional query（怎么/如何/怎样…）整体抑制 mutation 授权编译，
         // 但「帮我/请/给我」等执行词可覆盖该抑制。
-        if !suppressesMutationIntent, strongPlaybackAction, !playbackQuery {
-            if has(["暂停", "pause"]) { requested.insert(.playbackPause) }
+        if !suppressesMutationIntent, playbackTimerMutation { requested.insert(.playbackTimer) }
+        if !suppressesMutationIntent, strongPlaybackAction, !playbackQuery, !playbackTimerMutation {
+            if has(["暂停", "pause", "继续播放", "恢复播放", "resume"]) { requested.insert(.playbackPause) }
             else if has(["下一首", "上一首", "next track", "previous track"]) { requested.insert(.playbackNavigation) }
             else if has(["快进", "快退", "跳转", "seek"]) { requested.insert(.playbackSeek) }
             else if has(["循环", "随机播放", "shuffle", "repeat", "变速", "速度"]) { requested.insert(.playbackMode) }
@@ -412,11 +424,13 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
                 requested.insert(.queueReplace)
             }
             if has(["清空队列", "清空当前队列", "queue_clear", "clear queue"]) { requested.insert(.queueClear) }
-            if has(["移出队列", "从队列移除", "queue_remove", "remove from queue"]) { requested.insert(.queueRemove) }
+            if has(["移出队列", "从队列移除", "queue_remove", "remove from queue"])
+                || (queueTargetPresent && has(["移除", "移出", "remove"])) { requested.insert(.queueRemove) }
             if has(["调整队列", "移动队列", "queue_move", "reorder", "move queue"]) { requested.insert(.queueMove) }
             if has(["随机剩余队列", "queue_shuffle_remaining", "shuffle remaining"]) { requested.insert(.queueShuffle) }
             if has(["接下来播放", "play next", "queue_play_next"]) { requested.insert(.queuePlayNext) }
-            if has(["加入队列", "放进队列", "放到队列", "queue_append"]) { requested.insert(.queueAppend) }
+            if has(["加入队列", "放进队列", "放到队列", "queue_append"])
+                || (queueTargetPresent && has(["加入", "追加", "append", "add"])) { requested.insert(.queueAppend) }
         }
 
         if !suppressesMutationIntent, orderedPlaybackQueueRequest {
@@ -454,11 +468,11 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
 
         if !suppressesMutationIntent, explicitPlaylistAction {
             if has(["创建歌单", "新建歌单", "playlist_create"])
-                || (has(["歌单", "playlist", "播放列表"]) && has(["创建", "新建", "建一个", "建立"])) {
+                || (playlistTargetPresent && has(["创建", "新建", "建一个", "建立", "create"])) {
                 requested.insert(.playlistCreate)
             }
             if has(["加入歌单", "加到歌单", "添加到歌单", "放到歌单", "放进歌单", "放入歌单", "收进歌单", "playlist_add"])
-                || (has(["歌单", "playlist", "播放列表"]) && has(["加入", "加到", "添加", "放到", "放进", "放入", "收进"])) {
+                || (playlistTargetPresent && has(["加入", "加到", "添加", "放到", "放进", "放入", "收进", "add"])) {
                 requested.insert(.playlistAdd)
             }
             // “创建一个 N 首歌单” explicitly contains both operations:
@@ -468,12 +482,17 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
                 requested.insert(.playlistAdd)
             }
             if has(["删除歌单", "playlist_delete"])
-                || (has(["歌单", "playlist", "播放列表"]) && has(["删除", "删掉"])) { requested.insert(.playlistDelete) }
-            if has(["重命名歌单", "改名歌单", "playlist_rename"]) { requested.insert(.playlistRename) }
-            if has(["移除歌单歌曲", "playlist_remove"]) { requested.insert(.playlistRemove) }
-            if has(["调整歌单顺序", "移动歌单", "playlist_move"]) { requested.insert(.playlistMove) }
-            if has(["复制歌单", "playlist_duplicate"]) { requested.insert(.playlistDuplicate) }
-            if has(["合并歌单", "playlist_merge"]) { requested.insert(.playlistMerge) }
+                || (playlistTargetPresent && has(["删除", "删掉", "delete"])) { requested.insert(.playlistDelete) }
+            if has(["重命名歌单", "改名歌单", "playlist_rename"])
+                || (playlistTargetPresent && has(["重命名", "改名", "rename"])) { requested.insert(.playlistRename) }
+            if has(["移除歌单歌曲", "playlist_remove"])
+                || (playlistTargetPresent && has(["移除", "remove"])) { requested.insert(.playlistRemove) }
+            if has(["调整歌单顺序", "移动歌单", "playlist_move"])
+                || (playlistTargetPresent && has(["调整顺序", "reorder"])) { requested.insert(.playlistMove) }
+            if has(["复制歌单", "playlist_duplicate"])
+                || (playlistTargetPresent && has(["复制", "duplicate"])) { requested.insert(.playlistDuplicate) }
+            if has(["合并歌单", "playlist_merge"])
+                || (playlistTargetPresent && has(["合并", "merge"])) { requested.insert(.playlistMerge) }
             if has(["保存当前队列为歌单", "保存队列为歌单", "把当前队列保存为歌单", "存为歌单", "保存成歌单", "保存队列", "save queue"]) {
                 requested.insert(.playlistSaveQueue)
             }
@@ -495,8 +514,13 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
             else if has(["同步", "sync", "曲库同步"]) { requested.insert(.serverSync) }
             else { requested.insert(.serverConfigure) }
         }
-        if !suppressesMutationIntent, downloadContext, isMusicContext, !query {
-            requested.insert(has(["离线", "offline", "media_download_offline"]) ? .offlineDownload : .downloadSubmit)
+        if !suppressesMutationIntent, downloadContext, !query {
+            if has(["下载历史", "download history"]) {
+                if has(["清空", "全部清除", "clear"]) { requested.insert(.downloadHistoryClean) }
+                else if has(["删除", "移除", "remove", "delete"]) { requested.insert(.downloadHistoryRemove) }
+            } else if isMusicContext {
+                requested.insert(has(["离线", "offline", "media_download_offline"]) ? .offlineDownload : .downloadSubmit)
+            }
         }
         if !suppressesMutationIntent, explicitMemory {
             if memoryDelete {
@@ -578,7 +602,7 @@ public struct AgentRequestSemantics: Sendable, Equatable, Hashable {
             return Self(domain: .queue, operation: requested.isEmpty ? .read : .mutate, isMusicContext: true, isContinuation: continuation, isMusicAppreciation: musicAppreciation, requestedOperations: requested, suggestedToolNamespaces: Set(namespaces), directReadCapability: directReadCapability)
         }
 
-        if strongPlaybackAction || (explicitMusicNouns && has(["播放"])) {
+        if strongPlaybackAction || playbackTimerMutation || (explicitMusicNouns && has(["播放"])) {
             let namespaces = recommendationRequest
                 ? ["playback", "catalog", "recommendation"]
                 : ["playback", "catalog"]

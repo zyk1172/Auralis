@@ -579,12 +579,9 @@ public enum ToolSelector {
 
         // Recommendation is a discovery/read workflow. Do not widen it into
         // an implicit mutation surface: a recommendation request commonly has
-        // no requestedOperations at all, and exposing queue/favorite/playback
-        // mutations here would let a weak model perform an unrelated local
-        // write now that Runtime no longer uses exact-operation authorization
-        // as a blanket execution gate. Mutation schemas are admitted only when
-        // semantics carries the concrete operation (or a fixed Skill owns the
-        // workflow and bypasses this model-visible shortlist).
+        // no requestedOperations at all. Mutation schemas are admitted only
+        // when semantics carries the concrete operation. Fixed Skill writes
+        // are handled by the deterministic workflow.
         let mutationIsRelevant: Bool = {
             guard descriptor.permission != .readOnly else { return true }
             guard semantics.isExplicitMutation, !semantics.requestedOperations.isEmpty else { return false }

@@ -432,11 +432,11 @@ public actor CustomToolRegistry {
         guard let id = descriptor.customToolID, let manifest = manifest(id: id), manifest.enabled else {
             return Self.failure(call, descriptor, code: "custom_tool_unavailable", details: [:])
         }
-        let childContext = context.withAdditionalAuthorizationOperations(descriptor.derivedAuthorizationOperations)
         switch manifest.implementation {
         case let .workflow(steps):
             var results: [ToolResult] = []
             var summaries: [String] = []
+            var disclosureCategories = Set<AIPrivacyCategory>()
             var indeterminate = false
             for (index, step) in steps.enumerated() {
                 guard let childDescriptor = AgentToolRegistry.descriptor(for: step.tool), childDescriptor.customToolID == nil else {
@@ -451,8 +451,9 @@ public actor CustomToolRegistry {
                     input: call.arguments,
                     previousResults: results
                 )
-                let result = await childContext.executeChild(ToolCall(name: childDescriptor.name, arguments: arguments))
+                let result = await context.executeChild(ToolCall(name: childDescriptor.name, arguments: arguments))
                 results.append(result)
+                disclosureCategories.formUnion(ToolPrivacyPolicy.disclosureCategories(for: childDescriptor, result: result))
                 summaries.append("\(childDescriptor.name)：\(result.summary)")
                 if result.permission != .readOnly, result.success || result.hasIndeterminateSideEffect {
                     indeterminate = true
@@ -468,7 +469,8 @@ public actor CustomToolRegistry {
                             "childCode": result.failure.map { .string($0.code) } ?? .null,
                         ],
                         indeterminate: indeterminate,
-                        summary: "自建工具《\(manifest.name)》在第 \(index + 1) 步失败：\(result.summary)"
+                        summary: "自建工具《\(manifest.name)》在第 \(index + 1) 步失败：\(result.summary)",
+                        disclosureCategories: disclosureCategories
                     )
                 }
             }
@@ -478,7 +480,8 @@ public actor CustomToolRegistry {
                 success: true,
                 summary: "已执行自建工具《\(manifest.name)》：" + summaries.joined(separator: "；"),
                 facts: ["customToolID": manifest.id.uuidString, "customToolVersion": String(manifest.version)],
-                hasIndeterminateSideEffect: false
+                hasIndeterminateSideEffect: false,
+                disclosureCategories: disclosureCategories
             )
         case let .httpRead(definition):
             guard let webService = context.webService,
@@ -920,7 +923,8 @@ public actor CustomToolRegistry {
         code: String,
         details: [String: AIJSONValue],
         indeterminate: Bool = false,
-        summary: String? = nil
+        summary: String? = nil,
+        disclosureCategories: Set<AIPrivacyCategory> = []
     ) -> ToolResult {
         ToolResult(
             call: call,
@@ -928,7 +932,8 @@ public actor CustomToolRegistry {
             success: false,
             summary: summary ?? "自建工具执行失败：\(code)",
             hasIndeterminateSideEffect: indeterminate,
-            failure: ToolFailureEnvelope(toolName: descriptor.name, phase: .execution, code: code, retryable: false, safeDetails: details)
+            failure: ToolFailureEnvelope(toolName: descriptor.name, phase: .execution, code: code, retryable: false, safeDetails: details),
+            disclosureCategories: disclosureCategories
         )
     }
 

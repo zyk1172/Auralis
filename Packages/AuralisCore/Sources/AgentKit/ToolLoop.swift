@@ -1343,7 +1343,7 @@ public struct ToolLoop {
                     await emit(AgentChatMessage(role: .assistant, messages: [.toolProgress(step: "正在执行\(descriptor.summary)…")]))
                 }
 
-                if descriptor.requiresExplicitUserApproval {
+                if descriptor.requiresExplicitUserApproval, effectiveAuthorization.allows(descriptor, call: executableCall) {
                     let pending = await Self.pendingConfirmation(
                         catalog: catalog,
                         descriptor: descriptor,
@@ -1626,10 +1626,6 @@ public struct ToolLoop {
         var loadedCustomToolRevision: UInt64? = initialCustomToolRevision
         let effectiveAuthorization = sideEffectAuthorization
         let requiredCompletionOperations = plan.requiredCompletionOperations
-        let requestHasMultipleTargets = userText.range(
-            of: #"然后|之后|接着|同时|分别|以及|并且|并将|再把|第[二三]|两次|三次|、|\band\b|\bthen\b|\btwice\b"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
         let nativeMode = provider.supportsToolCalling
             && provider.capabilities.toolMode != .none
             && provider.capabilities.toolMode != .textualToolProtocol
@@ -2640,7 +2636,7 @@ public struct ToolLoop {
                     ? structuredToolCall(name: call.name, legacyArguments: stringArguments)
                     : ToolCall(name: call.name, arguments: call.arguments)
 
-                if descriptor.requiresExplicitUserApproval {
+                if descriptor.requiresExplicitUserApproval, effectiveAuthorization.allows(descriptor, call: executableCall) {
                     let pending = await Self.pendingConfirmation(
                         catalog: catalog,
                         descriptor: descriptor,
@@ -2680,7 +2676,18 @@ public struct ToolLoop {
                         continue
                     }
                 }
-                let authorizationForCall = effectiveAuthorization
+                var stepAuthorization = effectiveAuthorization
+                if call.origin == .skillForced {
+                    switch (activeSkillID, descriptor.authorizationOperation) {
+                    case (QueueReplacePlaybackSkill.id, .queueReplace) where effectiveAuthorization.allowedOperations.contains(.playbackPlay):
+                        stepAuthorization = effectiveAuthorization.granting(operations: [.queueReplace])
+                    case (PlaylistBuildSkill.id, .playlistAdd) where effectiveAuthorization.allowedOperations.contains(.playlistCreate):
+                        stepAuthorization = effectiveAuthorization.granting(operations: [.playlistAdd])
+                    default:
+                        break
+                    }
+                }
+                let authorizationForCall = stepAuthorization
                 let effectiveToolTimeout = Self.effectiveToolTimeout(descriptor, requested: toolTimeout)
                 let executionCallID = call.id
                 let descriptorsForExecution = availableToolDescriptors
@@ -3871,11 +3878,8 @@ public struct ToolLoop {
         context: Context,
         targetCount: Int?
     ) -> String {
-        let missingCategories = ToolPrivacyPolicy.missingDisclosureCategories(
-            for: descriptor,
-            payload: result.payload,
-            permissions: context.privacyPermissions
-        )
+        let missingCategories = ToolPrivacyPolicy.disclosureCategories(for: descriptor, result: result)
+            .filter { !context.privacyPermissions.allows($0) }
         // 已确认回执对模型而言就是「成功」；只有未确认/未知状态才需要额外标注，
         // 否则模型会把「已确认生效」当成一种不确定结果。
         let status: String

@@ -175,9 +175,8 @@ final class QueueReplacePlaybackSkillRuntime: AgentStatefulSkillRuntime, @unchec
     public func configure(maxOutputTokens: Int) {}
 
     public func configure(authorization: SideEffectAuthorizationContext) {
-        // The operation set is telemetry only. Playback follows the semantic
-        // request compiled into the activation context, not an exact
-        // authorization match.
+        // Playback is determined by the activation context. The Runtime
+        // separately authorizes the execution of the generated step.
         _ = authorization
     }
 

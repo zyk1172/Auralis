@@ -89,19 +89,13 @@ public enum ToolAuthorizationOperation: String, Codable, Sendable, Hashable, Cas
     case customToolRepair
 }
 
-/// Operation decisions remain typed for diagnostics and compatibility. They do
-/// not turn a missing phrase into a user-facing deny message; the only
-/// interactive approval path is `ToolDescriptor.confirmationPolicy`.
+/// Semantic authorization is separate from a tool's interactive confirmation policy.
 public enum ToolAuthorizationDecision: Sendable, Equatable {
     case allowed
     case denied(reason: String)
 }
 
-/// Request semantics are compiled once at the task/session boundary. The
-/// resulting operation set is useful for routing, diagnostics and telemetry,
-/// but it is deliberately not a capability whitelist: a missed phrase must
-/// not stop an ordinary local change. Destructive confirmation is owned by the
-/// descriptor's risk/confirmation policy instead.
+/// The canonical operations requested by the user for the current execution lineage.
 public struct SideEffectAuthorizationContext: Sendable, Hashable {
     public let originalUserRequest: String
     public let explicitlyRequestedEffects: Set<ToolSideEffectPolicy>
@@ -136,9 +130,7 @@ public struct SideEffectAuthorizationContext: Sendable, Hashable {
         self.allowedScopes = allowedScopes
     }
 
-    /// A declarative Custom Tool may contain several canonical operations.
-    /// Children retain the operation metadata for routing and diagnostics.
-    /// This does not grant or revoke execution of ordinary local tools.
+    /// Adds work performed by a trusted, deterministic workflow step.
     public func granting(operations: Set<ToolAuthorizationOperation>) -> SideEffectAuthorizationContext {
         guard !operations.isEmpty else { return self }
         let scopes = Set(operations.compactMap(\.mutationScope))
@@ -159,35 +151,26 @@ public struct SideEffectAuthorizationContext: Sendable, Hashable {
         return self
     }
 
-    /// Side-effect families are retained as metadata for diagnostics. Local
-    /// execution is not gated by whether the natural-language classifier
-    /// happened to recognize the exact operation.
     public func allows(_ effect: ToolSideEffectPolicy) -> Bool {
-        _ = effect
-        return true
+        effect == .none || explicitlyRequestedEffects.contains(effect)
     }
 
-    /// All registered local tools are executable once their arguments are
-    /// valid. A destructive descriptor still enters ToolLoop's explicit
-    /// confirmation path; this method is intentionally not that path.
     public func allows(_ descriptor: ToolDescriptor, call: ToolCall? = nil) -> Bool {
-        _ = descriptor
-        _ = call
-        return true
+        decision(for: descriptor, call: call) == .allowed
     }
 
-    /// Resolves semantic authorization only. This method never asks for or
-    /// accepts user confirmation. Destructive approval is a separate,
-    /// descriptor-owned UI state handled by ToolLoop/Coordinator.
     public func decision(for descriptor: ToolDescriptor, call: ToolCall? = nil) -> ToolAuthorizationDecision {
-        _ = descriptor
-        _ = call
+        guard descriptor.permission != .readOnly else { return .allowed }
+        let operations = descriptor.derivedAuthorizationOperations
+            .union(descriptor.authorizationOperation.map { [$0] } ?? [])
+        guard !operations.isEmpty, operations.isSubset(of: allowedOperations) else {
+            return .denied(reason: denialReason(for: descriptor))
+        }
         return .allowed
     }
 
     public func denialReason(for descriptor: ToolDescriptor) -> String {
-        _ = descriptor
-        return "该工具的执行由风险与确认策略决定。"
+        "当前请求未授权「\(descriptor.summary)」，请先明确要求此操作。"
     }
 
     private static func effect(for operation: ToolAuthorizationOperation) -> ToolSideEffectPolicy? {
@@ -284,9 +267,10 @@ public enum ToolPrivacyPolicy {
     public static func missingDisclosureCategories(
         for descriptor: ToolDescriptor,
         payload: AgentMessage?,
+        call: ToolCall? = nil,
         permissions: AIPrivacyPermissions
     ) -> Set<AIPrivacyCategory> {
-        disclosureCategories(for: descriptor, payload: payload).filter { !permissions.allows($0) }
+        disclosureCategories(for: descriptor, payload: payload, call: call).filter { !permissions.allows($0) }
     }
 
     /// Disclosure categories implied by a result payload. This is used at the
@@ -294,9 +278,26 @@ public enum ToolPrivacyPolicy {
     /// result while the external model receives a redacted projection.
     public static func disclosureCategories(
         for descriptor: ToolDescriptor,
-        payload: AgentMessage?
+        payload: AgentMessage?,
+        call: ToolCall? = nil
     ) -> Set<AIPrivacyCategory> {
         var categories = descriptor.requiredDisclosureCategories
+        if let call {
+            switch descriptor.name {
+            case "library_search" where (try? call.bool("onlyFavorites")) == true,
+                 "library_select_tracks" where (try? call.bool("favoritesOnly")) == true,
+                 "recommend_by_constraints" where (try? call.bool("favoritesOnly")) == true:
+                categories.insert(.favoritesAndRatings)
+            case "library_get_catalog_tracks":
+                switch call.optionalString("category")?.lowercased() {
+                case "favorites": categories.insert(.favoritesAndRatings)
+                case "recent": categories.insert(.playbackHistory)
+                case "popular": categories.formUnion([.playbackHistory, .favoritesAndRatings])
+                default: break
+                }
+            default: break
+            }
+        }
         switch payload {
         case .trackCards(_), .albumCards(_), .artistCards(_), .playlistCards(_), .playlistProposal(_, _):
             categories.insert(.metadata)
@@ -308,6 +309,11 @@ public enum ToolPrivacyPolicy {
             break
         }
         return categories
+    }
+
+    static func disclosureCategories(for descriptor: ToolDescriptor, result: ToolResult) -> Set<AIPrivacyCategory> {
+        disclosureCategories(for: descriptor, payload: result.payload, call: result.call)
+            .union(result.disclosureCategories)
     }
 
     static func inferredCategories(
@@ -614,7 +620,7 @@ public struct ToolDescriptor: Sendable, Hashable {
         case "setRating", "clearRating", "rating_set": return .ratingSet
         case "preference_set_disliked": return .dislikedSet
         case "recommendation_index_commit": return .recommendationIndexWrite
-        case "server_sync_start": return .serverSync
+        case "server_sync_start", "refreshLibrary": return .serverSync
         case "server_switch", "switchServer": return .serverSwitch
         case "server_remove", "removeServer": return .serverRemove
         case "addServer", "updateServer": return .serverConfigure

@@ -162,8 +162,8 @@ private final class ScenarioSystemService: AgentSystemService, @unchecked Sendab
     func testServerConnection() async -> AgentConnectionTestResult { AgentConnectionTestResult(success: true) }
     func serverCapabilities() async -> AgentCapabilitiesSummary { AgentCapabilitiesSummary() }
     func syncStatus() async -> AgentSyncStatus { AgentSyncStatus() }
-    func lyrics(for trackID: TrackID) async -> AgentLyricsResult { AgentLyricsResult() }
-    func downloadOffline(trackID: TrackID) async -> Bool { true }
+    func lyrics(for globalID: GlobalID) async -> AgentLyricsResult { AgentLyricsResult() }
+    func downloadOffline(globalID: GlobalID) async -> Bool { true }
     func cacheStatus() async -> AgentCacheStatus { AgentCacheStatus() }
     func nowPlayingStatus() async -> AgentNowPlayingStatus { AgentNowPlayingStatus() }
     func brokenArtwork(limit: Int) async -> [String] { [] }
@@ -987,7 +987,7 @@ func explicitPlaylistCreateDoesNotAskForConfirmation() async throws {
     #expect(await confirmation.count() == 0)
 }
 
-@Test("missing operation metadata does not block a reversible mutation")
+@Test("A model call cannot write without the requested canonical operation")
 func missingMutationOperationDoesNotBlockReversibleTool() async throws {
     let serverID: ServerID = "confirmation-server"
     let playlistID = GlobalID(serverID: serverID, remoteID: "playlist")
@@ -1053,7 +1053,7 @@ func missingMutationOperationDoesNotBlockReversibleTool() async throws {
     )
 
     #expect(await confirmation.count() == 0)
-    #expect(!bridge.addedToPlaylist.isEmpty)
+    #expect(bridge.addedToPlaylist.isEmpty)
 }
 
 @Test("playlist list after failed create is read-only and cannot inherit mutation authority")
@@ -1145,8 +1145,8 @@ func genericSearchRemainsModelControlledAfterNoNewResults() async throws {
     #expect(requests.count >= 4)
 }
 
-@Test("side-effect metadata is retained without becoming an execution whitelist")
-func operationAuthorizationRemainsMetadata() {
+@Test("Authorization allows only the explicitly requested canonical operations")
+func canonicalOperationAuthorization() {
     let favorite = AgentToolRegistry.descriptor(for: "favorite_set")!
     let rating = AgentToolRegistry.descriptor(for: "rating_set")!
     let index = AgentToolRegistry.descriptor(for: "recommendation_index_commit")!
@@ -1157,23 +1157,27 @@ func operationAuthorizationRemainsMetadata() {
     let play = AgentToolRegistry.descriptor(for: "playback_play_song")!
     let favoriteAuthorization = SideEffectAuthorizationContext(originalUserRequest: "收藏这首歌")
     #expect(favoriteAuthorization.allows(favorite))
-    #expect(favoriteAuthorization.allows(rating))
-    #expect(favoriteAuthorization.allows(index))
+    #expect(!favoriteAuthorization.allows(rating))
+    #expect(!favoriteAuthorization.allows(index))
     #expect(favoriteAuthorization.allowedOperations == [.favoriteSet])
     let appendAuthorization = SideEffectAuthorizationContext(originalUserRequest: "把这首歌加入队列")
     #expect(appendAuthorization.allows(queueAppend))
-    #expect(appendAuthorization.allows(queueReplace))
+    #expect(!appendAuthorization.allows(queueReplace))
     #expect(appendAuthorization.allowedOperations == [.queueAppend])
     let createAuthorization = SideEffectAuthorizationContext(originalUserRequest: "创建一个歌单")
     #expect(createAuthorization.allows(playlistCreate))
-    #expect(createAuthorization.allows(playlistAdd))
+    #expect(!createAuthorization.allows(playlistAdd))
     #expect(createAuthorization.allowedOperations == [.playlistCreate])
     let playAuthorization = SideEffectAuthorizationContext(originalUserRequest: "播放这首歌")
     #expect(playAuthorization.allows(play))
-    #expect(playAuthorization.allows(queueReplace))
+    #expect(!playAuthorization.allows(queueReplace))
     #expect(playAuthorization.allowedOperations == [.playbackPlay])
     #expect(SideEffectAuthorizationContext(originalUserRequest: "构建完整推荐索引").allows(index))
-    #expect(SideEffectAuthorizationContext(originalUserRequest: "继续").allows(index))
+    #expect(!SideEffectAuthorizationContext(originalUserRequest: "继续").allows(index))
+
+    #expect(SideEffectAuthorizationContext(originalUserRequest: "请不要删除歌单").allowedOperations.isEmpty)
+    let negativeClause = SideEffectAuthorizationContext(originalUserRequest: "播放这首歌，但不要删除歌单")
+    #expect(negativeClause.allowedOperations == [.playbackPlay])
 
     #expect(SideEffectAuthorizationContext(originalUserRequest: "我不喜欢这个网页的排版").allowedOperations.isEmpty)
     #expect(SideEffectAuthorizationContext(originalUserRequest: "C++ memory leak 是怎么产生的？").allowedOperations.isEmpty)

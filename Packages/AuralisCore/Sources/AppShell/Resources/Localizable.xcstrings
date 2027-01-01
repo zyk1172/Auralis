@@ -1434,6 +1434,22 @@
         }
       }
     },
+    "AI 功能已关闭" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI features are turned off"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 功能已關閉"
+          }
+        }
+      }
+    },
     "AI 助手" : {
       "localizations" : {
         "en" : {

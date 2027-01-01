@@ -2,6 +2,7 @@
 import AIKit
 import Domain
 import Foundation
+import LocalCatalog
 
 // MARK: - 结构化输出类型（均 Sendable，只含必要信息，不含凭据 / 完整地址 / Token）
 
@@ -791,8 +792,8 @@ public protocol AgentServerService: Sendable {
 }
 
 public protocol AgentMediaService: Sendable {
-    func lyrics(for trackID: TrackID) async -> AgentLyricsResult
-    func downloadOffline(trackID: TrackID) async -> Bool
+    func lyrics(for globalID: GlobalID) async -> AgentLyricsResult
+    func downloadOffline(globalID: GlobalID) async -> Bool
     func cacheStatus() async -> AgentCacheStatus
     func nowPlayingStatus() async -> AgentNowPlayingStatus
 }

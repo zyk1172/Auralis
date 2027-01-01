@@ -214,41 +214,31 @@ public final class AuralisSystemToolService: AgentSystemService {
 
     // MARK: - Media
 
-    public func lyrics(for trackID: TrackID) async -> AgentLyricsResult {
-        if let track = model.catalog.tracks.first(where: { $0.id == trackID && $0.serverID == model.catalog.activeServerID }),
-           let document = model.lyrics(for: track) {
-            let lines = document.lines.map(\.text)
-            return AgentLyricsResult(
-                hasLyrics: !lines.isEmpty,
-                isSynced: document.isSynced,
-                language: document.language,
-                lineCount: lines.count,
-                plainText: lines.joined(separator: "\n"),
-                lines: lines
-            )
+    public func lyrics(for globalID: GlobalID) async -> AgentLyricsResult {
+        guard let track = model.track(for: globalID) else { return AgentLyricsResult(hasLyrics: false) }
+        let document: LyricsDocument?
+        if let inMemory = model.lyrics(for: track) {
+            document = inMemory
+        } else {
+            document = await model.lyricsCache.document(forServer: globalID.serverID, trackID: track.id)
         }
-        // 磁盘歌词缓存按「serverID:trackID」隔离（P0-2），需先解析出曲目归属服务器。
-        guard let track = model.catalog.tracks.first(where: { $0.id == trackID }) else {
-            return AgentLyricsResult(hasLyrics: false)
-        }
-        if let cached = await model.lyricsCache.document(forServer: track.serverID, trackID: trackID) {
-            let lines = cached.lines.map(\.text)
-            return AgentLyricsResult(
-                hasLyrics: !lines.isEmpty,
-                isSynced: cached.isSynced,
-                language: cached.language,
-                lineCount: lines.count,
-                plainText: lines.joined(separator: "\n"),
-                lines: lines
-            )
-        }
-        return AgentLyricsResult(hasLyrics: false)
+        guard let document, model.track(for: globalID) != nil else { return AgentLyricsResult(hasLyrics: false) }
+        let lines = document.lines.map(\.text)
+        return AgentLyricsResult(
+            hasLyrics: !lines.isEmpty,
+            isSynced: document.isSynced,
+            language: document.language,
+            lineCount: lines.count,
+            plainText: lines.joined(separator: "\n"),
+            lines: lines
+        )
     }
 
-    public func downloadOffline(trackID: TrackID) async -> Bool {
-        guard let track = model.catalog.tracks.first(where: { $0.id == trackID }) else { return false }
-        guard !model.isDownloaded(track), !model.isDownloading(track) else { return false }
-        guard permitsMutationCommit else { return false }
+    public func downloadOffline(globalID: GlobalID) async -> Bool {
+        guard model.catalog.isServerEnabled(globalID.serverID),
+              let track = model.track(for: globalID),
+              !model.isDownloaded(track), !model.isDownloading(track),
+              permitsMutationCommit else { return false }
         model.download(track)
         return true
     }
@@ -288,7 +278,7 @@ public final class AuralisSystemToolService: AgentSystemService {
     public func recommendByConstraints(_ constraints: AgentRecommendationConstraints) async -> AgentRecommendationResult {
         let languages = Set(constraints.languages.map { $0.localizedLowercase })
         let genres = Set(constraints.genres.map { $0.localizedLowercase })
-        let recentIDs = Set(model.recentlyPlayedTracks.prefix(20).map(\.id))
+        let recentIDs = Set(model.recentlyPlayedTracks.prefix(20).map(\.globalID))
         // Hard Exclusion：约束推荐属于自动发现，不得包含“不喜欢”的歌曲。
         let disliked = model.dislikedTrackIDs
 
@@ -305,7 +295,7 @@ public final class AuralisSystemToolService: AgentSystemService {
             if let from = constraints.yearFrom, let year = track.year, year < from { return false }
             if let to = constraints.yearTo, let year = track.year, year > to { return false }
             if constraints.favoritesOnly, !track.isFavorite { return false }
-            if constraints.excludeRecentlyPlayed, recentIDs.contains(track.id) { return false }
+            if constraints.excludeRecentlyPlayed, recentIDs.contains(track.globalID) { return false }
             if constraints.onlyOffline, !model.isDownloaded(track) { return false }
             if let excluded = constraints.excludeArtist, track.artistName.localizedCaseInsensitiveContains(excluded) { return false }
             if constraints.losslessOnly, !Self.isLossless(track) { return false }

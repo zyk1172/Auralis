@@ -23,6 +23,7 @@ public enum ToolRuntimeError: Error, LocalizedError, Equatable, Sendable {
     case unknownParameter(String)
     case invalidParameter(name: String, expected: String, value: String)
     case skillUnavailable(String)
+    case operationNotAuthorized(String)
     case executionLeaseRevoked(String)
     case mutationResourceBusy(String)
 
@@ -33,6 +34,7 @@ public enum ToolRuntimeError: Error, LocalizedError, Equatable, Sendable {
         case let .unknownParameter(name): "工具不接受参数：\(name)"
         case let .invalidParameter(name, expected, value): "参数 \(name) 应为 \(expected)，实际为：\(value)"
         case let .skillUnavailable(name): "工具 \(name) 只能由受信任的内置 Skill 执行"
+        case let .operationNotAuthorized(reason): reason
         case let .executionLeaseRevoked(name): "工具 \(name) 所属运行已失效，未执行副作用"
         case let .mutationResourceBusy(resource): "资源 \(resource) 正被另一个运行修改，当前操作未执行"
         }
@@ -137,12 +139,17 @@ public struct ToolRuntime {
             }
             try validate(call, descriptor: descriptor)
             if descriptor.permission != .readOnly {
-                // A semantic operation set is routing/telemetry metadata, not
-                // a second permission wall. Reversible local tools execute
-                // without an exact match; destructive approval is handled by
-                // ToolLoop's visible confirmation policy.
                 guard await executionLease.isValid() else {
                     throw ToolRuntimeError.executionLeaseRevoked(call.name)
+                }
+                // A private Skill primitive has already checked its internal
+                // execution authority above. All other writes require the
+                // current user's requested operation, even if reversible.
+                if descriptor.requiredSkillID == nil {
+                    let authorization = authorizationContext ?? SideEffectAuthorizationContext(originalUserRequest: "")
+                    if case let .denied(reason) = authorization.decision(for: descriptor, call: call) {
+                        throw ToolRuntimeError.operationNotAuthorized(reason)
+                    }
                 }
             }
             let executorContext = ToolExecutorContext(
@@ -318,6 +325,13 @@ public struct ToolRuntime {
                 toolName: call.name,
                 permissions: resolvedPrivacy
             )
+            let descriptor = AgentToolRegistry.descriptor(for: call.name)
+                ?? availableToolDescriptors.first { $0.name == call.name }
+            let categories = descriptor.map { ToolPrivacyPolicy.disclosureCategories(for: $0, result: result) }
+                ?? result.disclosureCategories
+            if categories.allSatisfy({ resolvedPrivacy.allows($0) }) {
+                await AgentRunDisclosureRegistry.shared.record(runID: runID ?? executionLease.runID, categories: categories)
+            }
         }
         if let metricsCollector {
             await metricsCollector.record(ToolExecutionMetrics(
@@ -458,6 +472,8 @@ public struct ToolRuntime {
             phase = .inputValidation; code = "invalid_arguments"; retryable = false
         case .skillUnavailable:
             phase = .authorization; code = "skill_unavailable"; retryable = false
+        case .operationNotAuthorized:
+            phase = .authorization; code = "operation_not_authorized"; retryable = false
         case .executionLeaseRevoked:
             phase = .resourceLease; code = "execution_lease_revoked"; retryable = false
         case .mutationResourceBusy:

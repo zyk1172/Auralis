@@ -260,8 +260,7 @@ public struct SystemToolExecutor {
 
             case "lyrics_get":
                 let gid = try parseGlobalID(call, "trackID")
-                try await Self.requireActiveServerMatches(gid.serverID, systemService: systemService, call: call)
-                let result = await systemService.lyrics(for: TrackID(rawValue: gid.remoteID))
+                let result = await systemService.lyrics(for: gid)
                 let text: String
                 if result.hasLyrics {
                     guard resolvedPrivacy.allowsLyrics else {
@@ -277,10 +276,9 @@ public struct SystemToolExecutor {
                 return .ok(call, descriptor, text, .text(text))
             case "media_download_offline":
                 let gid = try parseGlobalID(call, "trackID")
-                try await Self.requireActiveServerMatches(gid.serverID, systemService: systemService, call: call)
                 guard permitsMutationCommit else { return revokedMutation(call, descriptor) }
-                let ok = await systemService.downloadOffline(trackID: TrackID(rawValue: gid.remoteID))
-                return ok ? .ok(call, descriptor, "已开始下载到离线缓存") : .fail(call, descriptor, "下载失败或已在下载")
+                let ok = await systemService.downloadOffline(globalID: gid)
+                return ok ? .ok(call, descriptor, "已加入离线下载队列") : .fail(call, descriptor, "下载失败或已在下载")
             case "cache_get_status":
                 let status = await systemService.cacheStatus()
                 let text = "封面 \(Self.bytes(status.artworkBytes))（\(status.artworkCount)） · 歌词 \(Self.bytes(status.lyricsBytes)) · 离线音频 \(Self.bytes(status.offlineAudioBytes))（\(status.offlineAudioCount)） · 临时音频 \(Self.bytes(status.tempAudioBytes))"
@@ -478,19 +476,6 @@ public struct SystemToolExecutor {
 
     private static func revokedMutation(_ call: ToolCall, _ descriptor: ToolDescriptor) -> ToolResult {
         .fail(call, descriptor, "所属 AI 运行已取消，未执行操作")
-    }
-
-    /// 系统服务只操作当前活动服务器：GlobalID 的 serverID 必须与活动服务器一致，
-    /// 不能默默跨服务器把 remoteID 传给 service。
-    private static func requireActiveServerMatches(
-        _ serverID: ServerID,
-        systemService: any AgentSystemService,
-        call: ToolCall
-    ) async throws {
-        guard let active = await systemService.currentServer() else { return }
-        guard active.id == serverID.rawValue else {
-            throw SystemToolError.invalidParameter("trackID", "歌曲属于其他服务器（\(serverID.rawValue)），当前活动服务器为 \(active.id)")
-        }
     }
 
     private static func require(_ call: ToolCall, _ key: String) throws -> String {

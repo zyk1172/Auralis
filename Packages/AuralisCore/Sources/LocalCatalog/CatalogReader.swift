@@ -233,6 +233,10 @@ extension LocalCatalogStore {
         return try fetchTrackSummaries(globalIDs: ids, serverID: serverID)
     }
 
+    public func getRecentHistory(serverIDs: Set<ServerID>, limit: Int = 50) throws -> [CatalogTrackSummary] {
+        try scopedHistory(serverIDs: serverIDs, limit: limit, order: "h.last_played DESC")
+    }
+
     public func getRecentHistory(serverID: ServerID? = nil, limit: Int = 50) throws -> [CatalogTrackSummary] {
         let rows: [[String: SQLiteValue]]
         if let serverID {
@@ -253,6 +257,10 @@ extension LocalCatalogStore {
         return try fetchTrackSummaries(globalIDs: ids, serverID: serverID)
     }
 
+    public func getLeastPlayed(serverIDs: Set<ServerID>, limit: Int = 50) throws -> [CatalogTrackSummary] {
+        try scopedHistory(serverIDs: serverIDs, limit: limit, order: "h.play_count ASC, h.last_played ASC")
+    }
+
     public func getLeastPlayed(serverID: ServerID? = nil, limit: Int = 50) throws -> [CatalogTrackSummary] {
         let rows: [[String: SQLiteValue]]
         if let serverID {
@@ -271,6 +279,21 @@ extension LocalCatalogStore {
             return GlobalID(idString)
         }
         return try fetchTrackSummaries(globalIDs: ids, serverID: serverID)
+    }
+
+    private func scopedHistory(serverIDs: Set<ServerID>, limit: Int, order: String) throws -> [CatalogTrackSummary] {
+        guard !serverIDs.isEmpty else { return [] }
+        let placeholders = serverIDs.map { _ in "?" }.joined(separator: ", ")
+        let ids = try db.query(
+            """
+            SELECT h.global_id FROM play_history h
+            JOIN tracks t ON t.global_id = h.global_id
+            WHERE t.server_id IN (\(placeholders))
+            ORDER BY \(order), h.global_id LIMIT ?
+            """,
+            serverIDs.map { .text($0.rawValue) } + [.integer(Int64(limit))]
+        ).compactMap { $0["global_id"]?.string.flatMap(GlobalID.init) }
+        return try fetchTrackSummaries(globalIDs: ids)
     }
 
     public func getDownloadedTracks(serverID: ServerID? = nil) throws -> [CatalogTrackSummary] {
@@ -838,11 +861,15 @@ extension LocalCatalogStore {
     /// 生成曲库索引：歌手 / 专辑 / 流派 / 语言 / 年代 / 收藏 / 最近播放 / 热门。
     /// 只含元数据（不含歌词、海报、流地址）。
     public func makeCatalogIndex(serverID: ServerID? = nil) throws -> CatalogIndex {
-        let tracks = try allTracks(serverID: serverID)
-        let popularity = try popularityScores(serverID: serverID)
-        let favoriteIDs = Set(try favoriteTrackIDs().filter { serverID == nil || $0.serverID == serverID })
-        let recent = (try getRecentHistory(serverID: serverID, limit: 200)).map(\.globalID)
-        let downloaded = Set(try getDownloadedTracks(serverID: serverID).map(\.globalID))
+        try makeCatalogIndex(serverID: serverID, serverIDs: serverID.map { [$0] })
+    }
+
+    public func makeCatalogIndex(serverIDs: Set<ServerID>) throws -> CatalogIndex {
+        try makeCatalogIndex(serverID: nil, serverIDs: serverIDs)
+    }
+
+    private func makeCatalogIndex(serverID: ServerID?, serverIDs: Set<ServerID>?) throws -> CatalogIndex {
+        let (tracks, popularity, favoriteIDs, recent, downloaded) = try catalogIndexInput(serverIDs: serverIDs, historyLimit: 200)
 
         func line(_ track: Track) -> CatalogTrackLine {
             let gid = GlobalID(serverID: track.serverID, remoteID: track.id.rawValue)
@@ -978,6 +1005,21 @@ extension LocalCatalogStore {
         )
     }
 
+    private func catalogIndexInput(
+        serverIDs: Set<ServerID>?, historyLimit: Int
+    ) throws -> ([Track], [GlobalID: TrackPopularity], Set<GlobalID>, [GlobalID], Set<GlobalID>) {
+        let tracks = try serverIDs.map { sources in
+            try sources.sorted { $0.rawValue < $1.rawValue }.flatMap { try allTracks(serverID: $0) }
+        } ?? allTracks(serverID: nil)
+        func includes(_ id: GlobalID) -> Bool { serverIDs?.contains(id.serverID) ?? true }
+        let popularity = try popularityScores().filter { includes($0.key) }
+        let favorites = Set(try favoriteTrackIDs().filter(includes))
+        let recent = try serverIDs.map { try getRecentHistory(serverIDs: $0, limit: historyLimit) }
+            ?? getRecentHistory(limit: historyLimit)
+        let downloads = Set(try getDownloadedTracks().map(\.globalID).filter(includes))
+        return (tracks, popularity, favorites, recent.map(\.globalID), downloads)
+    }
+
     /// 按分类取歌曲清单（供 Agent 按需注入对话）。
     /// category: artist / album / genre / language / year / favorites / recent / popular / all
     public func catalogTracks(
@@ -986,12 +1028,17 @@ extension LocalCatalogStore {
         value: String? = nil,
         limit: Int = 100
     ) throws -> [CatalogTrackLine] {
+        try catalogTracks(serverIDs: serverID.map { [$0] }, category: category, value: value, limit: limit)
+    }
+
+    public func catalogTracks(
+        serverIDs: Set<ServerID>?,
+        category: String,
+        value: String? = nil,
+        limit: Int = 100
+    ) throws -> [CatalogTrackLine] {
         let safeLimit = min(max(limit, 1), 500)
-        let tracks = try allTracks(serverID: serverID)
-        let popularity = try popularityScores(serverID: serverID)
-        let favoriteIDs = Set(try favoriteTrackIDs().filter { serverID == nil || $0.serverID == serverID })
-        let recent = (try getRecentHistory(serverID: serverID, limit: 300)).map(\.globalID)
-        let downloaded = Set(try getDownloadedTracks(serverID: serverID).map(\.globalID))
+        let (tracks, popularity, favoriteIDs, recent, downloaded) = try catalogIndexInput(serverIDs: serverIDs, historyLimit: 300)
 
         func line(_ track: Track) -> CatalogTrackLine {
             let gid = GlobalID(serverID: track.serverID, remoteID: track.id.rawValue)

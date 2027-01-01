@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import AgentKit
+import AIKit
 import Application
 @testable import AppShell
 import Domain
 import Foundation
 import LocalCatalog
+import LyricsKit
 import TestSupport
 import Testing
 
@@ -72,6 +75,7 @@ private actor MultiServerConnector: ServerConnecting {
     private(set) var renamed: [GlobalID] = []
     private(set) var ratings: [GlobalID: Int] = [:]
     private(set) var resolvedStreams: [GlobalID] = []
+    private(set) var requestedDownloads: [GlobalID] = []
     private var offline: Set<ServerID> = []
 
     init(_ results: [ServerConnectionResult]) { self.results = results }
@@ -99,6 +103,11 @@ private actor MultiServerConnector: ServerConnecting {
     func refreshStreamURL(serverID: ServerID, trackID: TrackID) async -> URL? {
         resolvedStreams.append(GlobalID(serverID: serverID, remoteID: trackID.rawValue))
         return URL(string: "https://music.example.test/\(serverID.rawValue)/stream")
+    }
+
+    func downloadURL(serverID: ServerID, trackID: TrackID) async -> URL? {
+        requestedDownloads.append(GlobalID(serverID: serverID, remoteID: trackID.rawValue))
+        return nil
     }
 
     func renamePlaylist(serverID: ServerID, playlistID: PlaylistID, name: String) async -> Bool {
@@ -245,4 +254,61 @@ func multiServerRoutingUsesGlobalIdentity() async throws {
     #expect(model.currentTrack.globalID == a.tracks[0].globalID)
     await model.refreshCatalogFromStore(serverID: "b")
     #expect(model.catalog.tracks.map(\.serverID) == ["a"])
+}
+
+@Test("Assistant lyrics and offline downloads use the whole track identity")
+@MainActor
+func assistantMediaUsesGlobalIdentity() async throws {
+    let primary = sampleServer(id: "media-primary", title: "Primary")
+    let secondary = sampleServer(id: "media-secondary", title: "Secondary")
+    let connector = MultiServerConnector([primary, secondary])
+    let suiteName = "auralis-assistant-media-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let lyrics = LyricsDiskCache(directory: directory.appendingPathComponent("lyrics"))
+    let model = AuralisAppModel(
+        engine: MultiServerPlaybackEngine(), connector: connector,
+        lyricsCache: lyrics, defaults: defaults, storeURL: directory.appendingPathComponent("catalog.sqlite")
+    )
+    await model.restorePersistedLibrary()
+    #expect(await model.setServerEnabled(true, serverID: secondary.account.id))
+    let primaryID = primary.tracks[0].globalID
+    let secondaryID = secondary.tracks[0].globalID
+    for (id, text) in [(primaryID, "Primary fixture"), (secondaryID, "Secondary fixture")] {
+        let trackID = TrackID(rawValue: id.remoteID)
+        let document = LyricsDocument(trackID: trackID, lines: [.init(text: text)], isSynced: false)
+        await lyrics.store(document, forServer: id.serverID, trackID: trackID)
+    }
+
+    let service = AuralisSystemToolService(model: model, memoryStore: AgentMemoryStore(directory: directory))
+    let bridge = AuralisAgentBridge(model: model, coordinator: model.catalogCoordinator)
+    let store = model.catalogCoordinator.store
+    for (gid, line) in [(primaryID, "Primary fixture"), (secondaryID, "Secondary fixture")] {
+        let result = await AgentToolkit.executeV2(
+            ToolCall(name: "lyrics_get", arguments: ["trackID": .string(gid.description)]),
+            bridge: bridge, catalog: store, serverID: primaryID.serverID, systemService: service, allowsLyrics: true
+        )
+        #expect(result.success)
+        #expect(result.summary.contains(line))
+    }
+
+    let runID = UUID()
+    let download = await ToolRuntime.execute(
+        ToolCall(name: "media_download_offline", arguments: ["trackID": .string(secondaryID.description)]),
+        bridge: bridge, catalog: store, serverID: primaryID.serverID, systemService: service,
+        authorizationContext: SideEffectAuthorizationContext(originalUserRequest: "离线下载这首歌"),
+        executionLease: ToolExecutionLease(runID: runID, sessionID: runID, generation: 0)
+    )
+    #expect(download.success)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while await connector.requestedDownloads.isEmpty, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await connector.requestedDownloads == [secondaryID])
+    #expect(await model.setServerEnabled(false, serverID: secondaryID.serverID))
+    #expect(!(await service.lyrics(for: secondaryID).hasLyrics))
+    #expect(!(await service.downloadOffline(globalID: secondaryID)))
 }

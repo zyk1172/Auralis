@@ -211,7 +211,7 @@ enum SemanticCollisionRecommendation {
         _ call: ToolCall,
         descriptor: ToolDescriptor,
         catalog: LocalCatalogStore,
-        serverID: ServerID?
+        serverIDs: [ServerID]
     ) async throws -> ToolResult {
         let candidates = try parseCandidates(call)
         guard !candidates.isEmpty else {
@@ -223,30 +223,17 @@ enum SemanticCollisionRecommendation {
         let hasTagIntent = TagRecommendationTool.hasIntent(tagQuery)
         if hasTagIntent || tagQuery.hasHardTagConditions { tagQuery = try tagQuery.validated() }
 
-        // Ground against the user's complete playable catalog: active server + true local files.
-        // `auralis-local` is a catalog namespace, never a remote server route.
-        let remoteTracks: [Track]
-        if let serverID { remoteTracks = try await catalog.allTracks(serverID: serverID) }
-        else { remoteTracks = [] }
-        let localTracks = try await catalog.allTracks(serverID: LocalCatalogOverlay.localServerID)
-        var tracks = TrackQuality.deduplicatedPreferringQuality(remoteTracks + localTracks)
+        var tracks = try await catalog.unifiedTracks(enabledServerIDs: Set(serverIDs))
         tracks.removeAll { tagQuery.excludedTrackIDs.contains(GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue).description) }
-        let servers = [serverID, LocalCatalogOverlay.localServerID].compactMap { $0 }
         if tagQuery.hasHardTagConditions {
-            let indexed = try await catalog.tagRecommendationCandidates(serverIDs: servers, minimumConfidence: tagQuery.minimumConfidence)
+            let indexed = try await catalog.tagRecommendationCandidates(serverIDs: serverIDs, minimumConfidence: tagQuery.minimumConfidence)
             let allowed = Set(indexed.filter { TagRecommendationRanker.satisfiesHardConstraints($0, query: tagQuery) }.map {
                 GlobalID(serverID: $0.track.serverID, remoteID: $0.track.id.rawValue)
             })
             tracks.removeAll { !allowed.contains(GlobalID(serverID: $0.serverID, remoteID: $0.id.rawValue)) }
         }
 
-        var disliked = Set<GlobalID>()
-        if let serverID {
-            disliked.formUnion((try? await catalog.dislikedTrackIDs(serverID: serverID)) ?? [])
-        }
-        disliked.formUnion(
-            (try? await catalog.dislikedTrackIDs(serverID: LocalCatalogOverlay.localServerID)) ?? []
-        )
+        let disliked = (try? await catalog.dislikedTrackIDs()) ?? []
 
         let matched = SemanticCollisionMatcher.match(
             candidates: candidates,
@@ -259,7 +246,7 @@ enum SemanticCollisionRecommendation {
         var supplements: [TagRecommendationPick] = []
         if grounded.count < targetCount, hasTagIntent {
             tagQuery.limit = targetCount - grounded.count
-            supplements = try await catalog.recommendByTags(serverIDs: servers, query: tagQuery, existingTracks: grounded)
+            supplements = try await catalog.recommendByTags(serverIDs: serverIDs, query: tagQuery, existingTracks: grounded)
         }
         let finalTracks = grounded + supplements.map(\.track)
         let fallbackNeeded = finalTracks.count < targetCount
