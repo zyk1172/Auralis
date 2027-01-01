@@ -245,8 +245,19 @@ jobs:
           python3 Scripts/report_apple_test_failures.py \
             "$RUNNER_TEMP/auralis-ui-smoke.log" "$RUNNER_TEMP/auralis-ui-smoke-retry.log"
 
+      - name: Preserve failed iOS test logs
+        if: failure() || cancelled()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ui-smoke-logs
+          path: ${{ runner.temp }}/auralis-ui-smoke*.log
+          retention-days: 3
+          if-no-files-found: ignore
+
       - name: Export UI rendering evidence
         if: always()
+        timeout-minutes: 5
         shell: bash
         run: |
           for result_bundle in "$RUNNER_TEMP"/auralis-ui-smoke*.xcresult; do
@@ -259,6 +270,7 @@ jobs:
 
       - name: Preserve UI rendering evidence
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
           name: ios-ui-rendering
@@ -268,12 +280,11 @@ jobs:
 
       - name: Preserve failed simulator diagnostics
         if: failure() || cancelled()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
           name: ios-ui-smoke-failure
-          path: |
-            ${{ runner.temp }}/auralis-ui-smoke*.log
-            ${{ runner.temp }}/auralis-ui-smoke*.xcresult
+          path: ${{ runner.temp }}/auralis-ui-smoke*.xcresult
           retention-days: 3
           if-no-files-found: ignore
 
