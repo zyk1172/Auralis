@@ -159,7 +159,8 @@ jobs:
     name: iOS interaction tests
     # Detect real scrolling/navigation regressions without waiting for unrelated macOS builds.
     runs-on: xcode-27
-    timeout-minutes: 40
+    # Leave time to upload diagnostics after the simulator test step times out.
+    timeout-minutes: 65
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -167,6 +168,7 @@ jobs:
           fetch-depth: 0
 
       - name: Build iOS app (Simulator)
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
@@ -184,6 +186,7 @@ jobs:
             build
 
       - name: Run iOS UI smoke tests (Simulator)
+        timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail
@@ -200,9 +203,11 @@ jobs:
               *) xcrun simctl boot "$simulator_id" ;;
             esac
             xcrun simctl bootstatus "$simulator_id" -b
+            echo "Simulator is ready for UI testing."
           }
-          ensure_simulator_ready
           test_log="$RUNNER_TEMP/auralis-ui-smoke.log"
+          echo "Preparing the iPhone simulator for UI testing." | tee "$test_log"
+          ensure_simulator_ready 2>&1 | tee -a "$test_log"
           run_ui_tests() {
             local output_log="$1"
             xcodebuild \
@@ -215,16 +220,17 @@ jobs:
               -resultBundlePath "${output_log%.log}.xcresult" \
               CODE_SIGNING_ALLOWED=NO \
               -only-testing:AuralisUITests \
-              test 2>&1 | tee "$output_log"
+              test 2>&1 | tee -a "$output_log"
           }
           if ! run_ui_tests "$test_log"; then
             if ! grep -Eq 'Timed out waiting for AX loaded notification|Failed to initialize for UI testing|Failure collecting diagnostics from simulator' "$test_log"; then
               exit 1
             fi
             echo "::warning::Simulator UI test infrastructure failed to initialize; restarting the established simulator once."
-            xcrun simctl shutdown "$simulator_id" || true
-            ensure_simulator_ready
             retry_log="$RUNNER_TEMP/auralis-ui-smoke-retry.log"
+            xcrun simctl shutdown "$simulator_id" || true
+            echo "Preparing the iPhone simulator for the retry." | tee "$retry_log"
+            ensure_simulator_ready 2>&1 | tee -a "$retry_log"
             run_ui_tests "$retry_log"
             test_log="$retry_log"
           fi
@@ -261,7 +267,7 @@ jobs:
           if-no-files-found: error
 
       - name: Preserve failed simulator diagnostics
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: ios-ui-smoke-failure
